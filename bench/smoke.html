@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>uPlot demo smoke test</title>
+	<style>
+		body { font: 13px system-ui, sans-serif; margin: 12px; }
+		td, th { border: 1px solid #ccc; padding: 2px 8px; }
+		table { border-collapse: collapse; }
+		.bad { color: #c00; font-weight: bold; }
+		iframe { width: 1400px; height: 900px; border: 1px solid #999; }
+	</style>
+</head>
+<body>
+<h2>Demo smoke test</h2>
+<p>Loads every demo linked from <code>/demos/index.html</code> in an iframe and records errors and canvases. <code>?only=a.html,b.html</code>, <code>?wait=ms</code></p>
+<div id="status">…</div>
+<table id="out"><tr><th>demo</th><th>errors</th><th>charts</th><th>first error</th></tr></table>
+<iframe id="frame"></iframe>
+<script type="module">
+	const params = new URLSearchParams(location.search);
+	const WAIT   = +(params.get('wait') ?? 1500);
+	const ONLY   = params.get('only')?.split(',');
+	const frame  = document.getElementById('frame');
+	const out    = document.getElementById('out');
+	const status = document.getElementById('status');
+
+	const idx   = await (await fetch('/demos/index.html')).text();
+	const doc   = new DOMParser().parseFromString(idx, 'text/html');
+	let demos   = [...new Set([...doc.querySelectorAll('a[href]')].map(a => a.getAttribute('href')).filter(h => h.endsWith('.html')))];
+	if (ONLY) demos = demos.filter(d => ONLY.includes(d));
+
+	const results = {};
+	window.__smoke = { done: false, results };
+
+	for (const d of demos) {
+		status.textContent = `${d} (${Object.keys(results).length + 1}/${demos.length})`;
+		// inject an error trap at the top of <head> so errors during module evaluation are caught too
+		const url    = new URL(d, location.origin + '/demos/');
+		const html   = await (await fetch(url)).text();
+		const trap   = `<base href="${url.href.replace(/[^/]*$/, '')}"><script>window.__errs=[];` +
+			`addEventListener('error',e=>__errs.push(e.message||String(e.error)));` +
+			`addEventListener('unhandledrejection',e=>__errs.push('rejection: '+(e.reason&&e.reason.message||e.reason)));` +
+			`const ce=console.error;console.error=(...a)=>{__errs.push('console: '+a.map(String).join(' '));ce.apply(console,a)};<\/script>`;
+		await new Promise(res => {
+			frame.onload = res;
+			frame.srcdoc = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + trap) : trap + html;
+		});
+		await new Promise(r => setTimeout(r, WAIT));
+		const errors = [...(frame.contentWindow.__errs ?? [])];
+		let charts = 0;
+		// off-DOM charts (sparklines) insert only their canvas
+		try { const doc = frame.contentDocument; charts = doc.querySelectorAll('.uplot').length || doc.querySelectorAll('canvas').length; } catch {}
+		results[d] = { errors, charts };
+		out.insertAdjacentHTML('beforeend', `<tr><td>${d}</td><td class="${errors.length ? 'bad' : ''}">${errors.length}</td><td class="${charts ? '' : 'bad'}">${charts}</td><td>${(errors[0] ?? '').slice(0, 160).replace(/</g, '&lt;')}</td></tr>`);
+	}
+
+	status.textContent = 'done';
+	window.__smoke.done = true;
+</script>
+</body>
+</html>

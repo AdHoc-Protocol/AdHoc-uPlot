@@ -1,0 +1,146 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Axis Autosize</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+		<style>
+			.uplot {
+				background: #222731;
+			}
+
+			.u-under {
+				background: rgba(255,255,255,0.08);
+			}
+		</style>
+	</head>
+	<body>
+		<script type="module">
+			import uPlot from '/src/uPlot.ts';
+			function f(x) {
+				return Math.random() - 0.5 + Math.sin(x * 0.00002) * 40 + Math.sin(x * 0.001) * 5 + Math.sin(x * 0.1) * 2;
+			}
+
+			const points = 501;
+
+			function getData(max, mult) {
+				mult = mult || 1;
+
+				const data = [
+					Array(points),
+					Array(points)
+				];
+
+				for (let x = 0; x < max; x++) {
+					data[0][x] = x;
+					data[1][x] = f(x) * mult;
+				}
+
+				return data;
+			}
+
+			function autoPadRight(self, side, sidesWithAxes, cycleNum) {
+				const xAxis = self.axes[0];
+
+				const xVals = xAxis._values;
+
+				if (xVals != null) {
+					// bail out, force convergence
+					if (cycleNum > 2)
+						return self._padding[1];
+
+					const xSplits = xAxis._splits;
+					const rightSplit = xSplits[xSplits.length - 1];
+					const rightSplitCoord = self.valToPos(rightSplit, "x");
+					const leftPlotEdge = (self.bbox.left / devicePixelRatio);
+					const rightPlotEdge = leftPlotEdge + (self.bbox.width / devicePixelRatio);
+					const rightChartEdge = rightPlotEdge + self._padding[1];
+
+					const pxPerChar    = 8;
+					const rightVal     = xVals[xVals.length - 1] + "";
+					const valHalfWidth = pxPerChar * (rightVal.length / 2);
+
+					const rightValEdge = leftPlotEdge + rightSplitCoord + valHalfWidth;
+
+					if (rightValEdge >= rightChartEdge) return rightValEdge - rightPlotEdge;
+				}
+
+				// default size
+				return 8;
+			}
+
+			const opts = {
+				title: "Axis AutoSize",
+				width: 1048,
+				height: 600,
+				padding: [null, autoPadRight, null, null],
+				scales: {
+					x: {
+						time: false,
+					//	auto: false,
+					//	range: [0, 6],
+					},
+				},
+				series: [
+					{
+						label: "x",
+					},
+					{
+						label: "sin(x)",
+						stroke: "#ff6b6b",
+					}
+				],
+				axes: [
+					{
+						label: "X Axis Label",
+						labelSize: 20,
+						values(self, splits) {
+							return splits.map(s => s * mult);
+						}
+					},
+					{
+						label: "Y Axis Label",
+						labelGap: 8,
+						labelSize: 8 + 12 + 8,
+						stroke: "#ff6b6b",
+						size(self, values, axisIdx, cycleNum) {
+							const axis = self.axes[axisIdx];
+
+							// bail out, force convergence
+							if (cycleNum > 1)
+								return axis._size;
+
+							let axisSize = axis.ticks.size + axis.gap;
+
+							// find longest value
+							const longestVal = (values ?? []).reduce((acc, val) => (
+								val.length > acc.length ? val : acc
+							), "");
+
+							if (longestVal != "") {
+								self.ctx.font = axis.font[0];
+								axisSize += self.ctx.measureText(longestVal).width / devicePixelRatio;
+							}
+
+							return Math.ceil(axisSize);
+						},
+					}
+				],
+			};
+
+			let mult = 1;
+
+			const u = new uPlot(opts, getData(points, mult), document.body);
+
+			const it = setInterval(() => {
+				u.setData(getData(points, mult *= 10));
+
+				if (mult == 1e9)
+					clearInterval(it);
+			}, 500);
+		</script>
+	</body>
+</html>

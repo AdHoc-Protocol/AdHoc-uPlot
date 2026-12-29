@@ -1,0 +1,82 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Resize</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+	</head>
+	<body>
+		<script type="module">
+			import uPlot from '/src/uPlot.ts';
+
+			var loop = 1e2;
+
+			const data = [
+				Array(loop),
+				Array(loop),
+			];
+
+			for (var i = 0; i < loop; i++) {
+				const x = 2 * Math.PI * i / loop;
+				const y = Math.sin(x);
+
+				data[0][i] = x;
+				data[1][i] = y;
+			}
+
+			function getSize() {
+				return {
+					width: window.innerWidth - 100,
+					height: window.innerHeight - 200,
+				}
+			}
+
+			const opts = {
+				title: "Resize",
+				...getSize(),
+				scales: {
+					x: {
+						time: false,
+					},
+					y: {
+						auto: false,
+						range: [-1.5, 1.5],
+					},
+				},
+				series: [
+					{
+						label: "x",
+					},
+					{
+						label: "sin(x)",
+						stroke: "#ff6b6b",
+					}
+				],
+			};
+
+			const u = new uPlot(opts, data, document.body);
+
+			function throttle(cb, limit) {
+				var wait = false;
+
+				return () => {
+					if( wait ) return;
+
+					requestAnimationFrame(cb);
+					wait = true;
+					setTimeout(() => {
+						wait = false;
+					}, limit);
+				}
+			}
+
+		//	window.addEventListener("resize", throttle(() => u.setSize(getSize()), 100));
+			window.addEventListener("resize", e => {
+				u.setSize(getSize());
+			});
+		</script>
+	</body>
+</html>

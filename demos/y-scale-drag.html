@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Draggable y scales</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<link rel="stylesheet" href="dark.css">
+	<style>
+		.u-axis:hover {
+			cursor: move;
+		}
+	</style>
+</head>
+<body>
+	<script type="module">
+		import uPlot from '/src/uPlot.ts';
+
+		const opts = {
+			title: 'Draggable x & y scales (hold shift to grow/contract)',
+			width: 1200,
+			height: 600,
+			hooks: {
+				init: [
+					u => {
+						const axisEls = u.root.querySelectorAll('.u-axis');
+
+						for (let i = 0; i < axisEls.length; i++) {
+							const el = axisEls[i];
+
+							el.addEventListener('mousedown', e => {
+								const y0 = e.clientY;
+								const x0 = e.clientX;
+
+								const scaleKey = u.axes[i].scale;
+								const scale = u.scales[scaleKey];
+								const { min, max } = scale;
+								const dim = i == 0 ? u.bbox.width : u.bbox.height;
+								const unitsPerPx = (max - min) / (dim / uPlot.pxRatio);
+
+								const mousemove = e => {
+									const d = i == 0 ?  x0 - e.clientX : e.clientY - y0
+									const shiftyBy = d * unitsPerPx;
+
+									u.setScale(scaleKey, {
+										min: e.shiftKey ? (min - shiftyBy) : min + shiftyBy,
+										max: max + shiftyBy,
+									});
+								};
+
+								const mouseup = e => {
+									document.removeEventListener('mousemove', mousemove);
+									document.removeEventListener('mousemove', mouseup);
+								};
+
+								document.addEventListener('mousemove', mousemove);
+								document.addEventListener('mouseup', mouseup);
+							});
+						}
+					},
+				]
+			},
+			scales: {
+				x: {
+					time: false,
+				},
+			/*
+				'meter': {
+					auto: false,
+					min: 0,
+					max: 5,
+				},
+				'km/h': {
+					auto: false,
+					min: 0,
+					max: 10,
+				}
+			*/
+			},
+			series: [
+				{},
+				{
+					label: 'Price',
+					stroke: '#ff6b6b',
+					scale: 'meter',
+				},
+				{
+					label: 'Amount',
+					stroke: '#5b8cff',
+					scale: 'km/h',
+				}
+			],
+			axes: [
+				{},
+				{
+					scale: 'meter',
+					label: 'km/h',
+					stroke: '#ff6b6b',
+					// resize to verify path cache invalidation during size changes
+					size: (u, vals) => 25 + (vals == null ? 100 : vals.reduce((acc, v) => Math.max(acc, v.length), 0) * 6),
+				},
+				{
+					scale: 'km/h',
+					label: 'meter',
+					stroke: '#5b8cff',
+					side: 'right',
+				}
+			],
+		};
+
+		const data = [
+			[0, 1, 2, 3, 4],
+			[1, 3, 2, 4, 3],
+			[6, 8, 3, 7, 9],
+		];
+
+		const u = new uPlot(opts, data, document.body)
+	</script>
+</body>
+</html>

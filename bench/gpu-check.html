@@ -1,0 +1,153 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>uPlot WebGPU check</title>
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<style>body { margin: 0; font: 12px system-ui; background: #111; color: #ccc; }</style>
+</head>
+<body>
+<p>Lines drawn through WebGPU against the same charts drawn by canvas 2D, and the charts that must stay on canvas 2D.
+bench/run.mjs reads <code>window.__gpu</code>; it needs a browser with a real GPU and skips without one.</p>
+<script type="module">
+	import uPlot from '/src/index.ts';
+	import * as builders from '/src/builders.ts';
+	import { gpuReady, setGpu } from '/src/gpu.ts';
+
+	const x     = Array.from({ length: 2000 }, (_, i) => i);
+	const wave  = (a, p, n) => x.map(i => a + 8 * Math.sin(i / p) + (i * 7919 % 101) / 101 * n);
+	const gappy = ys => ys.map((v, i) => i % 500 < 90 ? null : v);
+	const line  = (stroke, more = {}) => ({ stroke, points: { show: false }, ...more });
+	const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
+
+	const chart = (gpu, s) => new uPlot({
+		width: 500, height: 200, gpu, legend: { show: false }, cursor: { show: false },
+		scales: { x: { time: false, ...(s.vertical ? { ori: 'vertical' } : {}) }, y: s.vertical ? { ori: 'horizontal' } : {} },
+		axes: s.vertical ? [{ side: 'left' }, { side: 'bottom' }] : [{}, {}],
+		series: [{}, ...s.series],
+		...s.opts,
+	}, [s.x ?? x, ...s.data], document.body);
+
+	// the GPU canvas of a chart, when it shows
+	const layer = u => [...u.root.querySelectorAll('.u-wrap > canvas')].find(c => c !== u.ctx.canvas && c.width > 0 && c.style.display !== 'none');
+
+	// a WebGPU canvas can be read only until it's presented: draw now, let the frame be submitted, read in this task
+	async function pixels(u) {
+		u.batch(() => u.redraw(false));
+		await null;
+		const c = document.createElement('canvas');
+		c.width = u.ctx.canvas.width;
+		c.height = u.ctx.canvas.height;
+		const g = c.getContext('2d', { willReadFrequently: true });
+		g.fillStyle = '#111';
+		g.fillRect(0, 0, c.width, c.height);
+		g.drawImage(u.ctx.canvas, 0, 0);
+		const over = layer(u);
+		over && g.drawImage(over, 0, 0);
+		return g.getImageData(0, 0, c.width, c.height).data;
+	}
+
+	// pixels that differ clearly, per pixel of line in the canvas 2D picture (antialiasing differs a little)
+	function mismatch(a, b, empty) {
+		let ink = 0, off = 0;
+		for (let i = 0; i < a.length; i += 4) {
+			const d = (p, q) => Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2]));
+			if (d(b, empty) > 96) ink++;
+			if (d(a, b) > 96) off++;
+		}
+		return ink == 0 ? 1 : off / ink;
+	}
+
+	const failures = [];
+	let count = 0;
+	const check = (name, ok, info = '') => { count++; ok || failures.push(`${name} ${info}`); };
+
+	const same = {
+		thick: { series: [line('#4ea1ff', { width: 4 }), line('#ffb04e'), line('tomato', { width: 2 })], data: [wave(20, 60, 0), wave(45, 90, 10), wave(70, 30, 3)] },
+		gaps: { series: [line('#6fe06f', { width: 2 }), line('#ff6fae')], data: [gappy(wave(30, 60, 6)), gappy(wave(60, 90, 2))] },
+		vertical: { series: [line('#4ea1ff', { width: 2 }), line('#ffb04e')], data: [gappy(wave(30, 60, 6)), wave(60, 90, 2)], vertical: true },
+		fillFirst: { series: [line('#4ea1ff', { fill: 'rgba(78,161,255,0.25)' }), line('#ffb04e', { width: 2 })], data: [wave(30, 60, 6), wave(60, 90, 2)] },
+		unsnapped: { series: [line('#4ea1ff', { width: 1.5 })], data: [wave(30, 60, 6)], opts: { pxAlign: 0 } },
+		stepped: { series: [line('#ffb04e', { paths: builders.stepped({ align: 1 }) })], data: [wave(30, 60, 6)] },
+	};
+
+	const stays = {
+		points: { series: [{ stroke: '#4ea1ff' }], data: [wave(30, 3, 6).slice(0, 30)], x: x.slice(0, 30) },
+		bands: { series: [line('#4ea1ff'), line('#ffb04e')], data: [wave(60, 60, 2), wave(30, 60, 2)], opts: { bands: [{ series: [1, 2], fill: 'rgba(78,161,255,0.2)' }] } },
+		dash: { series: [line('#4ea1ff', { dash: [6, 4] })], data: [wave(30, 60, 6)] },
+		translucent: { series: [line('rgba(78,161,255,0.5)')], data: [wave(30, 60, 6)] },
+		fillOverLine: { series: [line('#4ea1ff'), line('#ffb04e', { fill: 'rgba(255,176,78,0.3)' })], data: [wave(60, 60, 2), wave(30, 60, 2)] },
+		drawHook: { series: [line('#4ea1ff')], data: [wave(30, 60, 6)], opts: { hooks: { draw: () => {} } } },
+			manyGaps: { series: [line('#4ea1ff')], data: [wave(30, 60, 6).map((v, i) => i % 20 < 4 ? null : v)] },
+			widerThanATexture: { series: [line('#4ea1ff')], data: [wave(30, 60, 6)], opts: { width: 9000 } },
+		spline: { series: [line('#4ea1ff', { paths: builders.spline() })], data: [wave(30, 60, 0).slice(0, 100)], x: x.slice(0, 100) },
+		gridOver: { series: [line('#4ea1ff')], data: [wave(30, 60, 6)], opts: { drawOrder: ['series', 'axes'] } },
+	};
+
+	async function run() {
+		// only a chart that would use the device asks for it
+		let asked = 0;
+		if (navigator.gpu) {
+			const request = navigator.gpu.requestAdapter.bind(navigator.gpu);
+			navigator.gpu.requestAdapter = o => { asked++; return request(o); };
+		}
+		const idle = chart(true, stays.points);
+		for (let i = 0; i < 3; i++) await frame();
+		check('a chart that stays on canvas 2d does not ask for the device', asked == 0);
+		idle.destroy();
+
+		// the device arrives after the first chart that asks for it
+		const probe = chart(true, same.thick);
+		for (let i = 0; i < 100 && !gpuReady(); i++) await frame();
+		probe.destroy();
+
+		if (!gpuReady()) return { done: true, skipped: true, count: 0, failures: [] };
+
+		setGpu('all');
+
+		for (const [name, s] of Object.entries(same)) {
+			const a = chart(true, s), b = chart(false, s), e = chart(false, { ...s, series: s.series.map(q => ({ ...q, show: false })) });
+			await frame();
+			check(`${name}: drawn by WebGPU`, layer(a) !== undefined);
+			const off = mismatch(await pixels(a), await pixels(b), await pixels(e));
+			check(`${name}: as canvas 2d`, off < 0.04, `(${(100 * off).toFixed(1)}% of the line differs)`);
+			for (const u of [a, b, e]) u.destroy();
+		}
+
+		for (const [name, s] of Object.entries(stays)) {
+			const u = chart(true, s);
+			await frame();
+			check(`${name}: stays on canvas 2d`, layer(u) === undefined);
+			u.destroy();
+		}
+
+		// hiding a series and showing it again, and a change that rules WebGPU out, follow on the next draw
+		const u = chart(true, same.thick);
+		await frame();
+		u.setSeries(1, { show: false });
+		u.setSeries(2, { show: false });
+		u.setSeries(3, { show: false });
+		await frame();
+		const none = await pixels(u);
+		u.setSeries(1, { show: true });
+		await frame();
+		const back = await pixels(u);
+		check('series shown again', layer(u) !== undefined && back.some((v, i) => v != none[i]));
+		u.destroy();
+
+		setGpu(true);
+		const small = chart(true, { series: [line('#4ea1ff')], data: [wave(30, 60, 6).slice(0, 200)], x: x.slice(0, 200) });
+		const big = chart(true, same.thick);
+		await frame();
+		check('a small chart stays on canvas 2d', layer(small) === undefined);
+		check('a big one is drawn by WebGPU', layer(big) !== undefined);
+		small.destroy();
+		big.destroy();
+
+		return { done: true, skipped: false, count, failures };
+	}
+
+	run().then(r => window.__gpu = r, e => window.__gpu = { done: true, skipped: false, count, failures: [...failures, String(e?.stack ?? e)] });
+</script>
+</body>
+</html>

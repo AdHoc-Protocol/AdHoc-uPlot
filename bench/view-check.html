@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>uPlot view check</title>
+	<style>body { margin: 0; font: 12px system-ui; } .spacer { height: 3000px; }</style>
+</head>
+<body>
+<p>Frame draws of charts out of view are skipped until they come back. bench/run.mjs scrolls and toggles
+<code>display</code> and reads the draw counts through <code>window.__draws</code>.</p>
+<div id="top"></div>
+<div id="hidden" style="display: none"></div>
+<div class="spacer"></div>
+<div id="below"></div>
+<script type="module">
+	import uPlot from '/src/index.ts';
+
+	const xs = [1, 2, 3, 4, 5], ys = [1, 3, 2, 5, 4];
+	const draws = window.__draws = { top: 0, hidden: 0, below: 0, detached: 0 };
+
+	const chart = (key, el) => new uPlot({
+		width: 300, height: 150, legend: { show: false },
+		series: [{}, { stroke: 'red' }],
+		hooks: { draw: () => draws[key]++ },
+	}, [xs, ys], el);
+
+	const charts = window.__charts = {
+		top: chart('top', document.getElementById('top')),
+		hidden: chart('hidden', document.getElementById('hidden')),
+		below: chart('below', document.getElementById('below')),
+		// a chart whose root stays outside the document; its canvas is shown elsewhere
+		detached: chart('detached', undefined),
+	};
+
+	// moves every chart's x (frame draws) and resolves after two frames
+	window.__touch = () => {
+		for (const u of Object.values(charts)) u.setScale('x', { min: 1 + Math.random(), max: 5 });
+		return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+	};
+	window.__ready = true;
+</script>
+</body>
+</html>

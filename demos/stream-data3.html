@@ -1,0 +1,301 @@
+<!-- uPlot Demo: Streaming Data
+This demo showcases three different approaches to handling streaming time-series data with uPlot:
+1. Fixed-length sliding window: Shows a moving window of recent data points
+2. Increasing length: Accumulates more data over time, expanding the view
+3. Increasing length with static X scale: Data fills a fixed time range without auto-scaling
+
+The demo uses system monitoring data (CPU, RAM, TCP) to demonstrate real-time chart updates.
+-->
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Data Stream</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <link rel="stylesheet" href="/src/uPlot.css">
+    <link rel="stylesheet" href="dark.css">
+</head>
+<body>
+<h2 id="wait">Loading lib....</h2>
+
+<script type="module">
+    // Import uPlot library for charting
+    import uPlot from '/src/uPlot.ts';
+
+    // Utility function to round a value to 2 decimal places
+    function round2(val) {
+        return Math.round(val * 100) / 100;
+    }
+
+    // Utility function to round a value to 3 decimal places
+    function round3(val) {
+        return Math.round(val * 1000) / 1000;
+    }
+
+    // Function to prepare and transform raw packed data into chart-ready format
+    // The packed data contains fields: epoch, idl, recv, send, read, writ, used, free
+    function prepData(packed) {
+        console.time('prep'); // Start timing the data preparation
+
+        // Extract the number of fields from the first element
+        const numFields = packed[0];
+
+        // Remove the first element (numFields) and any additional metadata
+        packed = packed.slice(numFields + 1);
+
+        // Initialize data arrays for 4 series: time, CPU, RAM, TCP Out
+        // Total data points: 55,550 x 4 series = 222,200 points
+        const data = [
+            Array(packed.length / numFields), // Time series
+            Array(packed.length / numFields), // CPU usage (%)
+            Array(packed.length / numFields), // RAM usage (%)
+            Array(packed.length / numFields), // TCP Out (MB)
+        ];
+
+        // Transform packed data into separate series
+        for (let i = 0, j = 0; i < packed.length; i += numFields, j++) {
+            data[0][j] = packed[i] * 60; // Convert epoch time to seconds
+            data[1][j] = round3(100 - packed[i + 1]); // CPU usage: 100 - idle %
+            data[2][j] = round2(100 * packed[i + 5] / (packed[i + 5] + packed[i + 6])); // RAM usage: used / (used + free) * 100
+            data[3][j] = packed[i + 3]; // TCP Out in MB
+        }
+
+        console.timeEnd('prep'); // End timing and log duration
+
+        return data;
+    }
+
+    // Function to create and render three different chart examples demonstrating streaming data
+    function makeChart(data) {
+        console.time('chart'); // Start timing chart creation
+
+        // Helper function to slice data arrays from start to end index
+        function sliceData(start, end) {
+            const d = [];
+
+            for (let i = 0; i < data.length; i++)
+                d.push(data[i].slice(start, end));
+
+            return d;
+        }
+
+        // Update interval for streaming data (100ms)
+        const interval = 100;
+
+        // Factory function to create value formatters with suffixes (e.g., "%", "MB")
+        const makeFmt = suffix => (u, v, sidx, didx) => {
+            if (didx == null) {
+                // If no data index, use the last value in the series
+                const d = u.data[sidx];
+                v = d[d.length - 1];
+            }
+
+            return v == null ? null : v.toFixed(1) + suffix;
+        };
+
+        // Chart options for the first chart: Fixed length sliding window
+        const opts = {
+            title: "Fixed length / sliding data slices", // Chart title
+            width: 1600, // Chart width in pixels
+            height: 600, // Chart height in pixels
+            series: [
+                {
+                    // X-axis series (time)
+                    value: (u, v, sidx, didx) => {
+                        if (didx == null) {
+                            const d = u.data[sidx];
+                            v = d[d.length - 1]; // Use last value for legend
+                        }
+                        return v;
+                    }
+                },
+                {
+                    label: "CPU", // Series label
+                    scale: "%", // Use percentage scale
+                    value: makeFmt('%'), // Format values with % suffix
+                    stroke: "#ff6b6b", // Line color
+                },
+                {
+                    label: "RAM",
+                    scale: "%",
+                    value: makeFmt('%'),
+                    stroke: "#5b8cff",
+                },
+                {
+                    label: "TCP Out",
+                    scale: "mb", // Use MB scale
+                    value: makeFmt('MB'),
+                    stroke: "#3fcf7f",
+                }
+            ],
+            axes: [
+                {}, // Default X-axis (time)
+                {
+                    scale: '%', // Y-axis for CPU and RAM
+                    values: (u, vals, space) => vals.map(v => +v.toFixed(1) + "%"), // Format axis labels
+                },
+                {
+                    side: 'right', // Right side axis
+                    scale: 'mb', // Y-axis for TCP Out
+                    values: (u, vals, space) => vals.map(v => +v.toFixed(2) + " MB"),
+                    grid: {show: false}, // Hide grid lines for this axis
+                },
+            ]
+        };
+
+        // First chart: Fixed length sliding window
+        let start1 = 0; // Starting index in data array
+        const len1 = 3000; // Fixed window length (number of data points)
+
+        const data1 = sliceData(start1, start1 + len1); // Initial data slice
+        const uplot1 = new uPlot(opts, data1, document.body); // Create and render the chart
+
+        // Set up streaming: slide the window every 100ms by advancing start index
+        setInterval(function () {
+            start1 += 10; // Advance start by 10 points
+            const data1 = sliceData(start1, start1 + len1); // Get new slice
+            uplot1.setData(data1); // Update chart with new data
+        }, interval);
+
+        // Chart options for the second chart: Increasing length data
+        const opts2 = {
+            title: "Increasing length data", // Shows data accumulation over time
+            width: 1600,
+            height: 600,
+            series: [
+                {}, // X-axis series
+                {
+                    label: "CPU",
+                    scale: "%",
+                    value: (u, v) => v == null ? undefined : v.toFixed(1) + "%", // Inline formatter
+                    stroke: "#ff6b6b",
+                },
+                {
+                    label: "RAM",
+                    scale: "%",
+                    value: (u, v) => v == null ? undefined : v.toFixed(1) + "%",
+                    stroke: "#5b8cff",
+                },
+                {
+                    label: "TCP Out",
+                    scale: "mb",
+                    value: (u, v) => v == null ? undefined : v.toFixed(2) + " MB",
+                    stroke: "#3fcf7f",
+                }
+            ],
+            axes: [
+                {}, // Default X-axis
+                {
+                    scale: '%', // Left Y-axis for CPU/RAM
+                    values: (u, vals, space) => vals.map(v => +v.toFixed(1) + "%"),
+                },
+                {
+                    side: 'right', // Right Y-axis for TCP Out
+                    scale: 'mb',
+                    values: (u, vals, space) => vals.map(v => +v.toFixed(2) + " MB"),
+                    grid: {show: false},
+                },
+            ],
+        };
+
+        // Second chart: Increasing length data (accumulates more data over time)
+        const start2 = 0; // Fixed start index
+        let len2 = 3000; // Initial length, will increase
+
+        const data2 = sliceData(start2, start2 + len2); // Initial data
+        const uplot2 = new uPlot(opts2, data2, document.body); // Create chart
+
+        // Set up streaming: increase the data length every 100ms
+        setInterval(function () {
+            len2 += 10; // Increase length by 10 points
+            const data2 = sliceData(start2, start2 + len2); // Get longer slice
+            uplot2.setData(data2); // Update chart
+        }, interval);
+
+        // Chart options for the third chart: Increasing length with static X scale
+        const opts3 = {
+            title: "Increasing length data, static x scale", // Fixed time range prevents auto-scaling
+            width: 1600,
+            height: 600,
+            scales: {
+                'x': {
+                    auto: false, // Disable automatic scaling for X-axis
+                    range: (min, max) => [1566453600, 1566813540], // Fixed time range (Unix timestamps)
+                },
+                '%': {
+                    auto: false, // Fixed range for percentage scales
+                    range: (min, max) => [0, 100], // 0-100%
+                },
+                'mb': {
+                    auto: false, // Fixed range for MB scale
+                    range: (min, max) => [0, 70], // 0-70 MB
+                },
+            },
+            series: [
+                {}, // X-axis
+                {
+                    label: "CPU",
+                    scale: "%",
+                    value: (u, v) => v == null ? undefined : v.toFixed(1) + "%",
+                    stroke: "#ff6b6b",
+                },
+                {
+                    label: "RAM",
+                    scale: "%",
+                    value: (u, v) => v == null ? undefined : v.toFixed(1) + "%",
+                    stroke: "#5b8cff",
+                },
+                {
+                    label: "TCP Out",
+                    scale: "mb",
+                    value: (u, v) => v == null ? undefined : v.toFixed(2) + " MB",
+                    stroke: "#3fcf7f",
+                }
+            ],
+            axes: [
+                {}, // X-axis (time)
+                {
+                    scale: '%', // Left Y-axis
+                    values: (u, vals, space) => vals.map(v => +v.toFixed(1) + "%"),
+                },
+                {
+                    side: 'right', // Right Y-axis
+                    scale: 'mb',
+                    values: (u, vals, space) => vals.map(v => +v.toFixed(2) + " MB"),
+                    grid: {show: false},
+                },
+            ],
+        };
+
+        // Third chart: Increasing length with static X scale (shows data filling fixed time window)
+        const start3 = 0; // Fixed start
+        let len3 = 10; // Start with small length
+
+        const data3 = sliceData(start3, start3 + len3); // Initial small data slice
+        const uplot3 = new uPlot(opts3, data3, document.body); // Create chart
+
+        // Set up streaming: gradually increase data length within fixed X scale
+        setInterval(function () {
+            len3 += 10; // Increase length
+            const data3 = sliceData(start3, start3 + len3); // Get longer slice
+            uplot3.setData(data3); // Update chart
+        }, interval);
+
+        wait.textContent = "Done!"; // Update loading message
+        console.timeEnd('chart'); // End timing chart creation
+    }
+
+    // Get reference to loading message element
+    const wait = document.getElementById("wait");
+    wait.textContent = "Fetching data.json (2.07MB)...."; // Update loading status
+
+    // Fetch packed data from JSON file
+    fetch("../bench/data.json").then(r => r.json()).then(packed => {
+        wait.textContent = "Rendering..."; // Update status to rendering
+        const data = prepData(packed); // Prepare data for charting
+        setTimeout(() => makeChart(data), 0); // Render charts asynchronously
+    });
+</script>
+</body>
+</html>

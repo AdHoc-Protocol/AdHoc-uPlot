@@ -1,0 +1,98 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Ring Buffer Streaming (uPlot.Ring)</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<link rel="stylesheet" href="dark.css">
+	<style>
+		body { font-family: system-ui, sans-serif; padding: 20px; }
+		h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+		p { color: #aab2c0; max-width: 820px; }
+		pre { background: #1e222b; padding: 8px 12px; border-radius: 4px; }
+		button { padding: 6px 12px; margin-right: 8px; }
+	</style>
+</head>
+<body>
+	<h1>Ring Buffer Streaming Demo</h1>
+	<p>
+		Demonstrates <code>uPlot.Ring</code>: columns of a fixed 4096-slot power-of-two buffer are
+		allocated once, then a single row is appended every 16 ms. The ring keeps the
+		<code>head</code> / <code>count</code> state - no array shifts, no reallocation.
+	</p>
+	<p>
+		Watch the buffer fill (left → right) for the first ~65 seconds, then it rolls and the
+		oldest point gets overwritten as new ones arrive.
+	</p>
+
+	<div>
+		<button id="pause">Pause</button>
+		<button id="reset">Reset</button>
+		<span id="stats" style="margin-left: 16px; color: #666;"></span>
+	</div>
+
+	<div id="chart"></div>
+
+	<script type="module">
+		import uPlot from '/src/uPlot.ts';
+
+		const CAPACITY = 4096;     // power of two - required for ring buffer
+
+		// Allocated ONCE: the columns are reused for the lifetime of the chart.
+		const ring   = new uPlot.Ring(CAPACITY);
+		const y1     = ring.column(Float32Array);
+		const y2     = ring.column(Float32Array);
+		const buffer = [ring.x, y1, y2];
+
+		const chartEl = document.getElementById('chart');
+		const stats   = document.getElementById('stats');
+		const pauseBtn = document.getElementById('pause');
+		const resetBtn = document.getElementById('reset');
+
+		const u = new uPlot({
+			title: `Ring Buffer Streaming (capacity ${CAPACITY})`,
+			width:  Math.min(1600, window.innerWidth - 60),
+			height: 400,
+			ms: 1,                     // x-values are ms timestamps
+			scales: {
+				x: { time: false },
+			},
+			series: [
+				{},
+				{ label: 'sin',   stroke: '#3366cc', width: 1.5 },
+				{ label: 'noise', stroke: '#dc3912', width: 1   },
+			],
+			axes: [
+				{},
+				{ values: (u, vals) => vals.map(v => v.toFixed(2)) },
+			],
+		},
+		undefined,
+		chartEl);
+
+		// the ring is empty: nothing shows until rows are appended
+		u.setData(buffer, { ring });
+
+		let paused = false;
+		let t0 = performance.now();
+
+		pauseBtn.onclick = () => { paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause'; };
+		resetBtn.onclick = () => { ring.clear(); u.setData(buffer, { ring }); t0 = performance.now(); };
+
+		function tick() {
+			if (!paused) {
+				const t = performance.now() - t0;
+				const slot = ring.next;
+				y1[slot] = Math.sin(t / 500) + Math.sin(t / 137) * 0.3;
+				y2[slot] = (Math.random() - 0.5) * 0.5 + Math.sin(t / 700);
+				ring.append(t);
+				u.setData(buffer, { ring, fit: false });
+				stats.textContent = `head=${ring.head}  count=${ring.count}  newest=${t.toFixed(0)}ms`;
+			}
+			requestAnimationFrame(tick);
+		}
+		requestAnimationFrame(tick);
+	</script>
+</body>
+</html>

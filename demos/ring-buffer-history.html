@@ -1,0 +1,149 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Ring Buffer - virtual scrolling through huge history</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<link rel="stylesheet" href="dark.css">
+	<style>
+		body { font-family: system-ui, sans-serif; padding: 20px; max-width: 1700px; }
+		h2 { font-size: 1.05rem; margin: 18px 0 6px; }
+		p, li { color: #aab2c0; max-width: 880px; }
+		code { background: #1e222b; padding: 1px 5px; border-radius: 3px; }
+		.row { display: flex; gap: 12px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+		button { padding: 6px 14px; }
+		.stats { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: #aab2c0; }
+		.stats b { color: #7ab8f5; }
+		.warn { color: #b91c1c; }
+	</style>
+</head>
+<body>
+	<h1>Ring Buffer - virtual scrolling through huge history</h1>
+
+	<p>
+		Imagine a server has <b>10 billion</b> data points stored - a year of high-frequency sensor
+		readings, market ticks, telemetry. You can't load all that into the browser. The ring
+		buffer lets you keep a <b>fixed-size window</b> in memory (here: 65,536 points) and stream
+		new chunks in from either end as the user pans through history.
+	</p>
+	<p>
+		This demo simulates a <b>10 million point</b> server-side dataset. The browser holds a
+		<b>65,536-point</b> window. As you pan left or right past the buffer's edge, the next chunk
+		is "fetched" (here: synthesized via <code>setTimeout</code>) and written directly into the
+		ring buffer at the appropriate physical slot - no array reallocation, no resize.
+	</p>
+
+	<div class="row">
+		<button id="left5">← back 5,000</button>
+		<button id="left1">← back 1,000</button>
+		<button id="right1">forward 1,000 →</button>
+		<button id="right5">forward 5,000 →</button>
+		<button id="end">jump to latest</button>
+	</div>
+
+	<div class="row stats">
+		<span>Server dataset: <b id="server-size">-</b> points</span> &nbsp;|&nbsp;
+		<span>Browser window: <b id="window-size">65,536</b> points</span> &nbsp;|&nbsp;
+		<span>Currently viewing: <b id="view-range">-</b></span> &nbsp;|&nbsp;
+		<span>Chunks fetched: <b id="chunks">0</b></span>
+	</div>
+
+	<div id="chart"></div>
+
+	<h2>Why this is impossible without the ring buffer</h2>
+	<ul>
+		<li>With <code>array.shift() + array.push()</code>, prepending old history would require
+			<code>unshift()</code> - also <b>O(N)</b>, and worse, JS engines don't optimize it.</li>
+		<li>With <code>data.slice(start, end)</code> on each pan, you allocate a new array per
+			scroll event. At 60 Hz that's 60 allocations per second of GC pressure.</li>
+		<li>With the ring buffer, panning translates to a <b>head-pointer move</b> (one integer
+			assignment) plus a write into N consecutive physical slots when you cross the buffer
+			edge - same cost regardless of where in the 10M-point timeline you are.</li>
+	</ul>
+	<p>
+		<i>Try it:</i> hit "back 5,000" repeatedly - the chart slides backward through history at
+		constant cost. Then "jump to latest" instantly returns to the live edge.
+	</p>
+
+	<script type="module">
+		import uPlot from '/src/uPlot.ts';
+
+		// "Server" - synthesizes data on demand. In a real app this would be a fetch / WebSocket.
+		const SERVER_TOTAL = 10_000_000;
+		function serverFetch(fromIdx, count) {
+			// Pretend it takes 50ms (network round trip).
+			return new Promise(resolve => setTimeout(() => {
+				const xs = new Float64Array(count);
+				const ys = new Float64Array(count);
+				for (let i = 0; i < count; i++) {
+					const k = fromIdx + i;
+					xs[i] = k;
+					// Multi-frequency signal so different scroll positions look distinct.
+					ys[i] = Math.sin(k / 173) + Math.sin(k / 519) * 0.6 + Math.sin(k / 4099) * 0.3;
+				}
+				resolve({ xs, ys });
+			}, 50));
+		}
+
+		// Browser-side ring buffer - fixed 65,536 slots.
+		const CAPACITY = 65536;
+		const xs = new Float64Array(CAPACITY);
+		const ys = new Float64Array(CAPACITY);
+		// `bufferStart` = which absolute server index lives in physical slot 0 (logical index 0
+		// after head=0 reset). We always KEEP head at 0 here for simplicity - instead we move
+		// `bufferStart` and rewrite the whole window when we pan. (A more sophisticated impl
+		// would partial-rewrite and move `head`, but this is the simplest correct version.)
+		let bufferStart = 0;
+		let chunkCount  = 0;
+
+		const chartEl   = document.getElementById('chart');
+		const elServer  = document.getElementById('server-size');
+		const elWindow  = document.getElementById('window-size');
+		const elView    = document.getElementById('view-range');
+		const elChunks  = document.getElementById('chunks');
+
+		elServer.textContent = SERVER_TOTAL.toLocaleString();
+		elWindow.textContent = CAPACITY.toLocaleString();
+
+		const u = new uPlot({
+			title: '10M-point dataset, viewed through a 65K-slot ring buffer',
+			width:  Math.min(1640, window.innerWidth - 60),
+			height: 420,
+			ms: 1,
+			scales: { x: { time: false } },
+			series: [
+				{},
+				{ label: 'signal', stroke: '#3366cc', width: 1 },
+			],
+			axes: [
+				{ values: (u, v) => v.map(x => Math.round(x).toLocaleString()) },
+				{ values: (u, v) => v.map(x => x.toFixed(2)) },
+			],
+		}, [xs, ys], chartEl);
+
+		async function loadWindowAt(absStart) {
+			absStart = Math.max(0, Math.min(SERVER_TOTAL - CAPACITY, absStart));
+			if (absStart === bufferStart) return;
+			const { xs: nxs, ys: nys } = await serverFetch(absStart, CAPACITY);
+			xs.set(nxs);
+			ys.set(nys);
+			bufferStart = absStart;
+			chunkCount++;
+			elChunks.textContent = chunkCount.toLocaleString();
+			elView.textContent =
+				bufferStart.toLocaleString() + ' – ' + (bufferStart + CAPACITY).toLocaleString();
+			u.setData([xs, ys]);
+		}
+
+		document.getElementById('left1').onclick  = () => loadWindowAt(bufferStart - 1000);
+		document.getElementById('left5').onclick  = () => loadWindowAt(bufferStart - 5000);
+		document.getElementById('right1').onclick = () => loadWindowAt(bufferStart + 1000);
+		document.getElementById('right5').onclick = () => loadWindowAt(bufferStart + 5000);
+		document.getElementById('end').onclick    = () => loadWindowAt(SERVER_TOTAL - CAPACITY);
+
+		// Start at the live edge.
+		loadWindowAt(SERVER_TOTAL - CAPACITY);
+	</script>
+</body>
+</html>

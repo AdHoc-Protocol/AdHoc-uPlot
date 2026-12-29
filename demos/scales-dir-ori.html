@@ -1,0 +1,466 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Scales Direction &amp; Orientation</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+		<style>
+			.uplot {
+				display: inline-block;
+				box-shadow: 0 0 1px 1px silver;
+    			margin: 10px;
+			}
+
+			.u-under {
+				background: #1c2028;
+			}
+		</style>
+	</head>
+	<body>
+		<script type="module">
+			import uPlot from '/src/uPlot.ts';
+
+			const xs = [-3,-2,-1,0,1,2,3,4,5,6];
+			const vals = [-10,-4,-2,-1,0,2,3,null,5,6];
+			const vals2 = [-2,2,-2,2,-2,2,-2,2,-2,2];
+
+			const data = [
+				xs,
+				vals,
+				vals2,
+			];
+
+			function chart(opts) {
+				opts = uPlot.assign({
+					scales: {
+						x: {
+							time: false,
+						},
+					},
+					cursor: {
+						sync: {
+							key: 1,
+						},
+						focus: {
+							prox: 30,
+						}
+					},
+					series: [
+						{},
+						{
+							stroke: "#ff6b6b",
+							fill: "rgba(255,107,107,0.1)",
+						},
+						{
+							stroke: "#5b8cff",
+							fill: "rgba(91,140,255,0.1)"
+						}
+					],
+				}, opts);
+
+				return new uPlot(opts, data, document.body);
+			}
+
+			let h2;
+
+			h2 = document.createElement("h2");
+			h2.textContent = "Direction Inversion";
+			document.body.appendChild(h2);
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "+x bottom, +y left",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: 1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'bottom'
+					},
+					{
+						side: 'left'
+					}
+				],
+			});
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "+x bottom, -y left",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: -1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'bottom'
+					},
+					{
+						side: 'left'
+					}
+				],
+			});
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "-x bottom, -y left",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: -1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'bottom'
+					},
+					{
+						side: 'left'
+					}
+				],
+			});
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "-x bottom, +y left",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: 1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'bottom'
+					},
+					{
+						side: 'left'
+					}
+				],
+			});
+
+			document.body.appendChild(document.createElement("br"));
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "+x top, +y right",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: 1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'top'
+					},
+					{
+						side: 'right'
+					}
+				],
+			});
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "+x top, -y right",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: -1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'top'
+					},
+					{
+						side: 'right'
+					}
+				],
+			});
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "-x top, -y right",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: -1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'top'
+					},
+					{
+						side: 'right'
+					}
+				],
+			});
+
+			chart({
+				width: 600,
+				height: 300,
+				title: "-x top, +y right",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'horizontal',
+					},
+					y: {
+						dir: 1,
+						ori: 'vertical',
+					}
+				},
+				axes: [
+					{
+						side: 'top'
+					},
+					{
+						side: 'right'
+					}
+				],
+			});
+
+			h2 = document.createElement("h2");
+			h2.textContent = "Orientation Inversion";
+			document.body.appendChild(h2);
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "+x left, +y top",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: 1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'left'
+					},
+					{
+						side: 'top'
+					}
+				],
+			});
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "+x left, -y top",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: -1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'left'
+					},
+					{
+						side: 'top'
+					}
+				],
+			});
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "-x left, -y top",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: -1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'left'
+					},
+					{
+						side: 'top'
+					}
+				],
+			});
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "-x left, +y top",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: 1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'left'
+					},
+					{
+						side: 'top'
+					}
+				],
+			});
+
+			document.body.appendChild(document.createElement("br"));
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "+x right, +y bottom",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: 1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'right'
+					},
+					{
+						side: 'bottom'
+					}
+				],
+			});
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "+x right, -y bottom",
+				scales: {
+					x: {
+						dir: 1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: -1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'right'
+					},
+					{
+						side: 'bottom'
+					}
+				],
+			});
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "-x right, -y bottom",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: -1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'right'
+					},
+					{
+						side: 'bottom'
+					}
+				],
+			});
+
+			chart({
+				width: 320,
+				height: 600,
+				title: "-x right, +y bottom",
+				scales: {
+					x: {
+						dir: -1,
+						ori: 'vertical',
+					},
+					y: {
+						dir: 1,
+						ori: 'horizontal',
+					}
+				},
+				axes: [
+					{
+						side: 'right'
+					},
+					{
+						side: 'bottom'
+					}
+				],
+			});
+		</script>
+	</body>
+</html>

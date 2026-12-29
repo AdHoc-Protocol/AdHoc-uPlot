@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>State timeline &amp; heatmap</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<link rel="stylesheet" href="dark.css">
+</head>
+<body>
+	<script type="module">
+		import uPlot, { heatmap, timeline } from '/src/index.ts';
+
+		const n      = 86400;
+		const t0     = 1700000000;
+		const names  = ['eth0', 'eth1', 'eth2', 'wan'];
+		const xs     = Float64Array.from({ length: n }, (_, i) => t0 + i);
+		const hidden = { paths: () => undefined, points: { show: false } };
+
+		// lane labels at the lane middles of a [0, 1] y scale
+		const laneAxis = labels => ({
+			grid  : { show: false },
+			ticks : { show: false },
+			size  : 70,
+			splits: () => labels.map((_, i) => 1 - (i + 0.5) / labels.length),
+			values: (u, splits) => splits.map(v => labels[Math.round((1 - v) * labels.length - 0.5)]),
+		});
+
+		const lanes = (title, labels, series, data, height) => new uPlot({
+			title,
+			width : 1600,
+			height,
+			scales: { y: { range: [0, 1] } },
+			cursor: { y: false, points: { show: false } },
+			axes  : [{}, laneAxis(labels)],
+			series: [{}, ...series],
+		}, data, document.body);
+
+		// link state, 1 = up: short drops among a day of seconds stay visible at any zoom
+		const link  = timeline();
+		const links = names.map((_, k) => {
+			let up = 1;
+			return Float64Array.from({ length: n }, (_, i) => {
+				if( Math.random() < (up ? 0.0002 : 0.02) ) up = 1 - up;
+				return i > 40000 + k * 3000 && i < 42000 + k * 3000 ? NaN : up;
+			});
+		});
+
+		lanes('Link up / down', names, names.map(label => ({ label, paths: link, points: { show: false }, value: (u, v) => v == null || v !== v ? '--' : v ? 'up' : 'down' })), [xs, ...links], 220);
+
+		// CPU load of 32 cores
+		const cores = Array.from({ length: 32 }, (_, k) => {
+			let v = 20;
+			return Float32Array.from({ length: n }, () => v = Math.min(100, Math.max(0, v + (Math.random() - 0.5) * 6 + (20 + k - v) * 0.002)));
+		});
+		const coreLabels = cores.map((_, k) => 'cpu' + k);
+		const heat       = heatmap({ range: [0, 100] });
+
+		lanes('CPU load per core, %', coreLabels, coreLabels.map((label, k) => ({ label, ...(k == 0 ? { paths: heat, points: { show: false } } : hidden), value: (u, v) => v == null ? '--' : v.toFixed(0) })), [xs, ...cores], 620);
+	</script>
+</body>
+</html>

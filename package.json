@@ -1,0 +1,70 @@
+{
+  "name": "adhoc-uplot",
+  "version": "1.0.0",
+  "description": "A small, fast chart for time series, lines, areas, ohlc & bars",
+  "type": "module",
+  "main": "./dist/adhoc-uplot.es.js",
+  "module": "./dist/adhoc-uplot.es.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/adhoc-uplot.es.js"
+    },
+    "./css": {
+      "types": "./src/css.d.ts",
+      "development": "./src/uPlot.css",
+      "default": "./dist/adhoc-uplot.css"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "site": "node scripts/site.mjs",
+    "build": "npm run clean && tsc && vite build && vite build --mode iife && node scripts/dist-types.mjs",
+    "preview": "vite preview",
+    "prepack": "npm run build",
+    "check": "tsc --noEmit -p . && tsc -p tsconfig.demos.json",
+    "test": "vitest run && node bench/run.mjs",
+    "test:unit": "vitest run",
+    "test:browser": "node bench/run.mjs",
+    "test:ab": "node bench/run.mjs --baseline=HEAD --perf",
+    "bench:uplot": "npm run build && node bench/compare/run.mjs",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AdHoc-Protocol/AdHoc-uPlot.git"
+  },
+  "homepage": "https://github.com/AdHoc-Protocol/AdHoc-uPlot#readme",
+  "bugs": "https://github.com/AdHoc-Protocol/AdHoc-uPlot/issues",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "keywords": [
+    "chart",
+    "plot",
+    "time-series",
+    "visualization",
+    "canvas",
+    "performance"
+  ],
+  "author": "Unirail Group (https://github.com/AdHoc-Protocol)",
+  "license": "MIT",
+  "devDependencies": {
+    "playwright": "^1.59.1",
+    "typescript": "~7.1.2",
+    "uplot": "1.6.32",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "unpkg": "./dist/adhoc-uplot.iife.min.js",
+  "jsdelivr": "./dist/adhoc-uplot.iife.min.js"
+}

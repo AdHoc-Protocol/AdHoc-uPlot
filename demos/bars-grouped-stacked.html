@@ -1,0 +1,206 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Bars (Grouped or Stacked)</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+		<style>
+			.uplot {
+				display: inline-block;
+				vertical-align: top;
+			}
+
+			.uplot .legend .series:first-child,
+			.uplot .legend .series th::after,
+			.uplot .legend .series td {
+				display: none;
+			}
+
+			.hidden {
+				color: silver;
+			}
+
+			.bar-mark {
+				position: absolute;
+				background: rgba(255,255,255, 0.3);
+			}
+		</style>
+	</head>
+	<body>
+		<script type="module">
+			import uPlot from '/src/uPlot.ts';
+			import { seriesBarsPlugin } from '/demos/grouped-bars.ts';
+			import { stack } from '/demos/stack.ts';
+			function makeChart(o, data, bands) {
+				const ori = o.ori;
+				const dir = o.dir;
+				const stacked = o.stacked;
+				const series = o.series;
+
+				const opts = {
+					width:  ori == 'horizontal' ? 800 : 400,
+					height: ori == 'horizontal' ? 400 : 800,
+					scales: {
+						y: {
+							range: [0, undefined],
+							ori: ori == 'horizontal' ? 'vertical' : 'horizontal',
+						//	dir: ori == 'horizontal' ? 1 : -1,
+						}
+					},
+					bands,
+					axes: [
+						{
+						//	rotate: -45,
+						},
+						{
+						//	show: false,
+							side: ori == 'horizontal' ? 'left' : 'top',
+						},
+					],
+					legend: {
+						live: false,
+						markers: {
+							width: 0,
+						}
+					},
+					padding: [null, 0, null, 0],
+					series,
+					plugins: [
+						seriesBarsPlugin({
+							ori,
+							dir,
+							stacked,
+						}),
+					],
+				};
+
+				const u = new uPlot(opts, data, document.body);
+			}
+
+			function makeChart2(opts, data) {
+				const { bands, data: _data } = stack(data, i => false);
+				makeChart(opts, _data, bands);
+			}
+
+			{
+				// multi group, multi bar
+				const data = [
+					["Group A", "Group B", "Group C", "Group D"],
+					[1, 2, 3, 10],
+					[3, 2, 1, 10],
+					[5, 9, 3, 10],
+				];
+
+				const series = [
+					{},
+					{
+						label: "Metric 1",
+						fill: "#33BB55",
+						width: 0,
+					},
+					{
+						label: "Metric 2",
+						fill: "#B56FAB",
+						width: 0,
+					},
+					{
+						label:	"Metric 3",
+						fill: "#BB1133",
+						width: 0,
+					},
+				];
+
+				makeChart({series, ori: 'horizontal', dir:  1}, data);
+				makeChart2({series, ori: 'horizontal', dir: 1, stacked: true}, data);
+
+				document.body.appendChild(document.createElement("div"));
+
+				makeChart({series, ori: 'vertical', dir: -1}, data);
+				makeChart2({series, ori: 'vertical', dir: -1, stacked: true}, data);
+
+				document.body.appendChild(document.createElement("div"));
+			}
+
+			{
+				// multi group, one bar
+				const data = [
+					["Group A", "Group B", "Group C", "Group D"],
+					[1, 2, 3, 10],
+				];
+
+				const series = [
+					{},
+					{
+						label: "Metric 1",
+						fill: "#33BB55",
+						width: 0,
+					},
+				];
+
+				makeChart({series, ori: 'horizontal', dir:  1}, data);
+				makeChart2({series, ori: 'horizontal', dir: 1, stacked: true}, data);
+
+				document.body.appendChild(document.createElement("div"));
+			}
+
+			{
+				// one group, multi bar
+				const data = [
+					["Group A"],
+					[1],
+					[3],
+					[5],
+				];
+
+				const series = [
+					{},
+					{
+						label: "Metric 1",
+						fill: "#33BB55",
+						width: 0,
+					},
+					{
+						label: "Metric 2",
+						fill: "#B56FAB",
+						width: 0,
+					},
+					{
+						label:	"Metric 3",
+						fill: "#BB1133",
+						width: 0,
+					},
+				];
+
+				makeChart({series, ori: 'horizontal', dir:  1}, data);
+				makeChart2({series, ori: 'horizontal', dir: 1, stacked: true}, data);
+
+				document.body.appendChild(document.createElement("div"));
+			}
+
+			{
+				// one group, one bar
+				const data = [
+					["Group A"],
+					[1],
+				];
+
+				const series = [
+					{},
+					{
+						label: "Metric 1",
+						fill: "#33BB55",
+						width: 0,
+					},
+				];
+
+				makeChart({series, ori: 'horizontal', dir:  1}, data);
+				makeChart2({series, ori: 'horizontal', dir: 1, stacked: true}, data);
+
+				document.body.appendChild(document.createElement("div"));
+			}
+		</script>
+	</body>
+</html>

@@ -1,0 +1,288 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Stream / Ring Buffer / Paged Loader - uPlot</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<style>
+		html, body { margin: 0; padding: 0; height: 100%; font: 12px -apple-system, "Segoe UI", Roboto, sans-serif; background: #0e1116; color: #e7ebf2; }
+		* { box-sizing: border-box; }
+		.app { display: grid; grid-template-rows: 44px 1fr 110px; height: 100vh; }
+		.bar { display: flex; align-items: center; gap: 12px; padding: 0 12px; background: #0a0d12; border-bottom: 1px solid #000; }
+		.bar h1 { margin: 0; font: 600 14px/1 -apple-system; }
+		.bar .pill { padding: 3px 8px; border-radius: 12px; font-size: 11px; background: #1f2733; color: #a4adba; }
+		.bar .pill.live { background: #14532d; color: #bbf7d0; }
+		.bar .pill.past { background: #5b1d2c; color: #fecdd3; }
+		.bar .pill.loading { background: #1e3a8a; color: #bfdbfe; }
+		.bar button { background: #1f2733; color: #fff; border: 1px solid #2a3340; border-radius: 3px; padding: 4px 10px; cursor: pointer; }
+		.bar button:hover { background: #2a3340; }
+		.bar .sep { flex: 1; }
+		.chart-wrap { position: relative; }
+		.chart-wrap > div.host { position: absolute; inset: 0; }
+		.banner {
+			position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+			padding: 5px 14px; background: rgba(20,24,31,0.92); border: 1px solid #2a3340;
+			color: #e7ebf2; border-radius: 4px; font-size: 11px;
+			pointer-events: none; opacity: 0; transition: opacity .15s;
+		}
+		.banner.show { opacity: 1; }
+		.banner.past { border-color: #b91c1c; color: #fecdd3; }
+		.banner.future { border-color: #15803d; color: #bbf7d0; }
+		.log { background: #0a0d12; border-top: 1px solid #1f2733; overflow: auto; padding: 6px 12px; font: 11px/1.5 ui-monospace, Menlo, monospace; color: #98a2b1; }
+		.log .ev { color: #93c5fd; }
+		.log .ev.tail { color: #6ee7b7; }
+		.log .ev.past { color: #fda4af; }
+		.log .ev.future { color: #93c5fd; }
+		.uplot { background: transparent; }
+		.uplot .u-legend { display: none; }
+	</style>
+</head>
+<body>
+<div class="app">
+	<div class="bar">
+		<h1>Streaming · paged ring buffer</h1>
+		<span class="pill" id="mode-pill">live-tailing</span>
+		<span class="pill" id="buf-pill">buffer 0/65536</span>
+		<span class="pill" id="server-pill">server: 0 pts</span>
+		<span class="sep"></span>
+		<label style="font-size:11px; color:#a4adba">strategy
+			<select id="strategy" style="background:#1f2733;color:#fff;border:1px solid #2a3340;border-radius:3px;padding:3px 6px;font-size:11px">
+				<option value="auto" selected>auto</option>
+				<option value="gap">gap</option>
+				<option value="viewport">viewport</option>
+				<option value="velocity">velocity</option>
+				<option value="gesture">gesture</option>
+			</select>
+		</label>
+		<button id="b-pause">Pause stream</button>
+		<button id="b-resetzoom">Jump to live</button>
+	</div>
+	<div class="chart-wrap" id="wrap">
+		<div class="host" id="host"></div>
+		<div class="banner" id="banner"></div>
+	</div>
+	<div class="log" id="log"></div>
+</div>
+
+<script type="module">
+import uPlot from '/src/uPlot.ts';
+
+// =====================================================================
+// Simulated server. Holds 24h of 1Hz history and emits a new point every
+// TICK_MS while the page is open. Fixed latency on every query so freeze
+// behaviour is observable.
+// =====================================================================
+const TICK_MS = 100;
+const SERVER_HISTORY_HOURS = 24;
+const SERVER_LATENCY_MS = 350;
+
+const server = (() => {
+	const points = [];
+	const startT = Math.floor(Date.now() / 1000) - SERVER_HISTORY_HOURS * 3600;
+	let v = 100;
+	for (let i = 0; i < SERVER_HISTORY_HOURS * 3600; i++) {
+		v += (Math.random() - 0.5) * 0.6 + Math.sin(i / 137) * 0.05;
+		points.push({ t: startT + i, v });
+	}
+	let paused = false;
+	setInterval(() => {
+		if (paused) return;
+		const last = points[points.length - 1];
+		v += (Math.random() - 0.5) * 0.6 + Math.sin(points.length / 137) * 0.05;
+		points.push({ t: last.t + 1, v });
+	}, TICK_MS);
+	function query(from, to) {
+		const lo = Math.min(from, to), hi = Math.max(from, to);
+		const slice = [];
+		for (const p of points) {
+			if (p.t >= lo && p.t <= hi) slice.push(p);
+			if (p.t > hi) break;
+		}
+		return new Promise(resolve =>
+			setTimeout(() => resolve(slice), SERVER_LATENCY_MS));
+	}
+	return { query, latest: () => points[points.length - 1], size: () => points.length, setPaused: p => paused = p };
+})();
+
+// =====================================================================
+// Browser ring buffer: a uPlot.Ring. The client writes slots and publishes
+// them (`append` for live rows, `reserve` / `at` / `prepend` for history),
+// then calls `setData(buffer, { ring, fit: false })`.
+// =====================================================================
+const CAPACITY = 65536;        // 2^16
+const ring   = new uPlot.Ring(CAPACITY);
+const ys     = ring.column(Float32Array);
+const buffer = [ring.x, ys];
+
+function bufNewest() { return ring.count > 0 ? ring.x[(ring.head + ring.count - 1) & ring.mask] : null; }
+function bufOldest() { return ring.count > 0 ? ring.x[ring.head] : null; }
+
+function append(p) {
+	ys[ring.next] = p.v;
+	ring.append(p.t);
+}
+
+// =====================================================================
+// HUD + log helpers.
+// =====================================================================
+const banner   = document.getElementById('banner');
+const logEl    = document.getElementById('log');
+const modePill = document.getElementById('mode-pill');
+const bufPill  = document.getElementById('buf-pill');
+const serverPill = document.getElementById('server-pill');
+
+const logLines = [];
+function log(text, kind) {
+	const stamp = new Date().toLocaleTimeString();
+	logLines.push(`<span class="ev ${kind || ''}">[${stamp}]</span> ${text}`);
+	if (logLines.length > 200) logLines.shift();
+	logEl.innerHTML = logLines.join('<br>');
+	logEl.scrollTop = logEl.scrollHeight;
+}
+function showBanner(text, cls) { banner.textContent = text; banner.className = 'banner show ' + cls; }
+function hideBanner()           { banner.className = 'banner'; }
+
+// =====================================================================
+// uPlot setup.
+// =====================================================================
+const opts = {
+	width: 1200, height: 500,
+	cursor: { show: true },
+	legend: { show: false },
+	scales: {
+		x: { time: true },
+		y: { auto: true },
+	},
+	series: [
+		{},
+		{ label: 'value', stroke: '#60a5fa', width: 1.25, points: { show: false } },
+	],
+	axes: [
+		{ stroke: '#a4adba', grid: { stroke: '#222831' }, ticks: { stroke: '#3a414d' } },
+		{ stroke: '#a4adba', grid: { stroke: '#222831' }, ticks: { stroke: '#3a414d' }, size: 60 },
+	],
+	hooks: {
+		init: [u => {
+			const wrap = document.getElementById('wrap');
+			const fit = () => u.setSize({ width: wrap.clientWidth, height: wrap.clientHeight });
+			fit();
+			new ResizeObserver(fit).observe(wrap);
+		}],
+		draw: [u => {
+			bufPill.textContent    = `buffer ${ring.count.toLocaleString()}/${CAPACITY.toLocaleString()}`;
+			serverPill.textContent = `server: ${server.size().toLocaleString()} pts`;
+			if (u.loading) {
+				modePill.textContent = `loading ${u.loading}…`;
+				modePill.className   = 'pill loading';
+			} else {
+				const newest = bufNewest();
+				const span   = (u.scales.x.max ?? 0) - (u.scales.x.min ?? 0);
+				const tailing = newest != null && (u.scales.x.max ?? 0) >= newest - span * 0.05;
+				modePill.textContent = tailing ? 'live-tailing' : 'exploring past';
+				modePill.className   = 'pill ' + (tailing ? 'live' : 'past');
+			}
+		}],
+	},
+	// THE NEW API. Fires when the visible window crosses a buffer edge.
+	// `loadStrategy` decides how much to fetch:
+	//   'gap'      - exactly the gap (no prefetch, conservative)
+	//   'viewport' - gap + 1 viewport offscreen
+	//   'velocity' - 1.5 s of pan-velocity-projected data
+	//   'gesture'  - 2× the distance the user has dragged this gesture
+	//   'auto'     - max of the three above, clamped to [1×, 8×] viewport
+	// or a function (ctx) => ({from, to}) for full control.
+	loadStrategy: 'auto',
+	onLoadRange: async (range) => {
+		const direction = range.from < range.to ? 'future' : 'past';
+		log(`fetch ${direction}: from=${fmt(range.from)} to=${fmt(range.to)}`, direction);
+		showBanner(`Loading ${direction === 'past' ? 'history' : 'newer data'}…`, direction);
+		const slice = await server.query(range.from, range.to);
+		hideBanner();
+		log(`server returned ${slice.length} points (${direction})`, direction);
+		if (slice.length === 0) return;
+		applyBatch(slice, direction);
+	},
+};
+
+const plot = new uPlot(opts, undefined, document.getElementById('host'));
+window.plot = plot;
+plot.setData(buffer, { ring });
+
+// =====================================================================
+// Batch writer used from `onLoadRange`: live rows go to the newest end,
+// a history block (oldest first) in front of the oldest one. History never
+// displaces newer rows: a full ring takes no more of it.
+// =====================================================================
+function applyBatch(slice, direction) {
+	if (direction === 'future') {
+		const newest = bufNewest() ?? -Infinity;
+		for (const p of slice)
+			if (p.t > newest) append(p);
+	} else {
+		ring.reserve(slice.length);
+		for (let i = 0; i < slice.length; i++) {
+			const slot = ring.at(i);
+			if (slot < 0) continue;
+			ring.x[slot] = slice[i].t;
+			ys[slot]     = slice[i].v;
+		}
+		ring.prepend();   // drops what overlaps the rows already held
+	}
+	plot.setData(buffer, { ring, fit: false });
+}
+
+function fmt(t) { return new Date(t * 1000).toISOString().slice(11, 19); }
+
+// =====================================================================
+// Initial bootstrap - fetch a 10-minute window so there's something to
+// show; setData fits x to the loaded range (10 min).
+// =====================================================================
+(async () => {
+	const last = server.latest();
+	const slice = await server.query(last.t - 600, last.t);
+	for (const p of slice) append(p);
+	plot.setData(buffer, { ring });
+	log(`initial load: ${slice.length} points (10 min)`, 'tail');
+	startLiveTicks();
+})();
+
+// =====================================================================
+// Live tick - one row every TICK_MS. While the view is at the live tail it
+// slides along; once the user has panned into the past, it's left alone.
+// =====================================================================
+function startLiveTicks() {
+	setInterval(() => {
+		const latest = server.latest();
+		const ourLast = bufNewest() ?? -Infinity;
+		if( !( latest.t > ourLast ) ) return;
+
+		append(latest);
+		plot.setData(buffer, { ring, fit: false });
+	}, TICK_MS);
+}
+
+// =====================================================================
+// Toolbar.
+// =====================================================================
+let paused = false;
+document.getElementById('b-pause').onclick = () => {
+	paused = !paused;
+	server.setPaused(paused);
+	document.getElementById('b-pause').textContent = paused ? 'Resume stream' : 'Pause stream';
+	log(paused ? 'stream paused' : 'stream resumed');
+};
+document.getElementById('b-resetzoom').onclick = () => {
+	const newest = bufNewest();
+	if (newest == null) return;
+	plot.batch(() => plot.setScale('x', { min: newest - 600, max: newest }));
+	log('jump to live: 10 min window @ tail', 'tail');
+};
+document.getElementById('strategy').onchange = e => {
+	// loadStrategy is read each fire from opts, so live-switching works.
+	plot.opts.loadStrategy = e.target.value;
+	log(`load strategy → ${e.target.value}`);
+};
+</script>
+</body>
+</html>

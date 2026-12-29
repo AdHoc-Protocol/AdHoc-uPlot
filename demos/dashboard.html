@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Live system dashboard - AdHoc-uPlot</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<style>
+		:root { color-scheme: dark; }
+		* { box-sizing: border-box; }
+		body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #1c1c1c; color: #e4e4e4; font: 13px "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+		header { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 8px 16px; border-bottom: 1px solid #333; }
+		header a { color: #7ab8f5; }
+		button, select { background: #2b2b2b; color: inherit; border: 1px solid #444; border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+		button:hover { background: #353535; }
+		#status { margin-left: auto; color: #999; }
+		#main { flex: 1; min-height: 0; display: flex; }
+		nav { width: 190px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+		nav button { display: block; text-align: left; border-color: transparent; background: none; padding: 6px 8px; }
+		nav button.active { background: #2d2d2d; border-color: #444; }
+		nav .mini { height: 34px; border: 1px solid; margin-top: 4px; position: relative; overflow: hidden; }
+		section { flex: 1; min-width: 0; padding: 8px 20px 14px; display: none; flex-direction: column; gap: 8px; }
+		section.active { display: flex; }
+		h1 { margin: 0; font-size: 24px; font-weight: 600; }
+		.head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+		.graph { flex: 1; min-height: 90px; display: flex; flex-direction: column; }
+		.cap { display: flex; justify-content: space-between; color: #aaa; font-size: 12px; }
+		.plot { flex: 1; min-height: 0; border: 1px solid; position: relative; overflow: hidden; }
+		.plot > .uplot, .mini > .uplot { position: absolute; inset: 0; }
+		#cores { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 6px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+		#cores .plot { height: 74px; }
+		.stats { display: flex; flex-wrap: wrap; gap: 4px 30px; }
+		.stats span { display: block; color: #aaa; font-size: 12px; }
+		.stats b { font-size: 20px; font-weight: 400; }
+		#comp { height: 24px; border: 1px solid #b06de0; }
+		#comp div { height: 100%; background: #b06de059; border-right: 1px solid #b06de0; }
+		.hidden { display: none !important; }
+		p { margin: 0; color: #999; font-size: 12px; }
+	</style>
+</head>
+<body>
+	<header>
+		<a href="index.html">All demos</a>
+		<label>Samples per second
+			<select id="rate"><option>1</option><option selected>10</option><option>100</option><option>1000</option></select>
+		</label>
+		<label>Scrolling, frames per second
+			<select id="fps"><option>10</option><option>20</option><option selected>30</option><option>60</option></select>
+		</label>
+		<label>by
+			<select id="move"><option value="layers">shifting layers</option><option value="redraw">redrawing</option></select>
+		</label>
+		<button id="pause">Pause</button>
+		<button id="drop">Lose the link for 5 s</button>
+		<button id="live">Back to live</button>
+		<span id="status"></span>
+	</header>
+
+	<div id="main">
+		<nav>
+			<button data-page="cpu" class="active">CPU <b></b><div class="mini"></div></button>
+			<button data-page="memory">Memory <b></b><div class="mini"></div></button>
+			<button data-page="disk">Disks <b></b><div class="mini"></div></button>
+			<p>Wheel: zoom. Drag: pan, also into older history. Double-click: back to live. All graphs move together.</p>
+		</nav>
+
+		<section id="cpu" class="active">
+			<div class="head">
+				<h1>CPU</h1>
+				<div>
+					<select id="view"><option value="total">Overall utilization</option><option value="cores">Logical processors</option></select>
+					<select id="count" class="hidden"><option>8</option><option selected>32</option><option>128</option></select>
+				</div>
+			</div>
+			<div class="graph" id="total"></div>
+			<div id="cores" class="hidden"></div>
+			<div class="stats">
+				<div><span>Utilization</span><b id="util"></b></div>
+				<div><span>Temperature</span><b id="temp"></b></div>
+			</div>
+		</section>
+
+		<section id="memory">
+			<div class="head"><h1>Memory</h1><div>64 GB</div></div>
+			<div class="graph" id="used"></div>
+			<p>Memory composition</p>
+			<div id="comp"><div></div></div>
+			<div class="stats">
+				<div><span>In use</span><b id="inUse"></b></div>
+				<div><span>Available</span><b id="avail"></b></div>
+			</div>
+		</section>
+
+		<section id="disk">
+			<div class="head"><h1>Disks</h1><div>Each disk has a ring of its own: a row goes into the ring of the disk it belongs to.</div></div>
+			<div class="graph" id="active0"></div>
+			<div class="graph" id="transfer0"></div>
+			<div class="graph" id="active1"></div>
+			<div class="graph" id="transfer1"></div>
+		</section>
+	</div>
+
+	<script type="module">
+		import uPlot from '/src/uPlot.ts';
+
+		const CORES = 128, TOTAL_GB = 64, SPAN = 60;
+		const $ = id => document.getElementById(id);
+
+		// The rings. A protocol decoder writes a row into them as it reads a packet; charts read the columns in place.
+		const cpu    = new uPlot.Ring(1 << 16);
+		const load   = cpu.column(Float32Array);
+		const temp   = cpu.column(Float32Array);
+		const core   = Array.from({ length: CORES }, () => cpu.column(Uint8Array));
+		const memory = new uPlot.Ring(1 << 16);
+		const used   = memory.column(Float32Array);
+		// One ring per source (here per disk): its charts read the columns in place.
+		const disks  = Array.from({ length: 2 }, () => {
+			const ring = new uPlot.Ring(1 << 16);
+			return { ring, active: ring.column(Float32Array), read: ring.column(Float32Array), write: ring.column(Float32Array) };
+		});
+
+		// A made-up machine: each value wanders from where it was, `dt` seconds later.
+		const walk   = (v, step, lo, hi) => Math.min(hi, Math.max(lo, v + (Math.random() - .5) * step));
+		const busy   = (v, dt) => Math.random() < .2 * dt ? Math.random() * 100 : walk(v, 28 * Math.sqrt(dt), 0, 100);
+		const state  = () => ({ core: Array.from({ length: CORES }, () => Math.random() * 40), mem: 26, disk: [{ a: 20, r: 40, w: 10 }, { a: 5, r: 2, w: 8 }] });
+		const step   = (s, dt) => {
+			const k = Math.sqrt(10 * dt);
+			for (let i = 0; i < CORES; i++) s.core[i] = busy(s.core[i], dt);
+			s.mem = walk(s.mem, .25 * k, 8, 60);
+			for (const d of s.disk) {
+				d.a = busy(d.a, dt);
+				d.r = walk(d.r, (d.a / 4 + 1) * k, 0, 480);
+				d.w = walk(d.w, (d.a / 6 + 1) * k, 0, 300);
+			}
+		};
+
+		// Puts the state into slot `at` of each ring; a slot of -1 (no room) drops the write.
+		function writeCpu(s, at) {
+			let sum = 0;
+			for (let i = 0; i < CORES; i++) sum += core[i][at] = s.core[i];
+			load[at] = sum / CORES;
+			temp[at] = 38 + sum / CORES / 2;
+		}
+		function writeDisk(s, k, at) {
+			const d = disks[k];
+			d.active[at] = s.disk[k].a;
+			d.read[at]   = s.disk[k].r;
+			d.write[at]  = s.disk[k].w;
+		}
+
+		// Live rows go to the newest end: fill slot `next`, then `append`.
+		const live = state();
+		function sample(t, dt) {
+			step(live, dt);
+			writeCpu(live, cpu.next);
+			cpu.append(t);
+			used[memory.next] = live.mem;
+			memory.append(t);
+			for (let k = 0; k < 2; k++) {
+				writeDisk(live, k, disks[k].ring.next);
+				disks[k].ring.append(t);
+			}
+		}
+
+		// Older rows go in front of the oldest one: `reserve`, fill `at(i)`, then `prepend`.
+		const past = structuredClone(live);
+		function history(to) {
+			const from = cpu.count ? cpu.x[cpu.head] : Date.now() / 1000;
+			const n    = Math.min(Math.ceil((from - to) * 10), cpu.capacity - 1 - cpu.count);
+			if (n <= 0) return;
+			cpu.reserve(n);
+			memory.reserve(n);
+			for (const d of disks) d.ring.reserve(n);
+			for (let i = n - 1; i >= 0; i--) {
+				const t = from - (n - i) / 10;
+				step(past, .1);
+				const c = cpu.at(i), m = memory.at(i);
+				writeCpu(past, c);
+				cpu.x[c]  = t;
+				used[m]     = past.mem;
+				memory.x[m] = t;
+				for (let k = 0; k < 2; k++) {
+					const at = disks[k].ring.at(i);
+					writeDisk(past, k, at);
+					disks[k].ring.x[at] = t;
+				}
+			}
+			cpu.prepend();
+			memory.prepend();
+			for (const d of disks) d.ring.prepend();
+		}
+
+		// Asked by a chart panned past the oldest row. The delay stands for a server.
+		let loading;
+		function loadRange({ from, to }) {
+			if (to > from) return;
+			loading ??= new Promise(done => setTimeout(() => {
+				history(to);
+				update();
+				loading = undefined;
+				done();
+			}, 150));
+			return loading;
+		}
+
+		const charts = [];
+		const sync   = { key: 'dashboard', x: true };
+		const niceTop = v => {
+			const p = 10 ** Math.floor(Math.log10(v)), f = v / p;
+			return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+		};
+
+		/** A graph of `ring` in `box`: one line per entry of `lines`; `max` fixes the top, else it follows the data. */
+		function graph(box, { ring, lines, color, max, title, top, mini }) {
+			if (title) {
+				box.innerHTML = `<div class="cap"><span>${title}</span><span>${top}</span></div><div class="plot"></div>`;
+				box = box.lastChild;
+			}
+			box.style.borderColor = color;
+			const caption = title ? box.previousSibling.lastChild : undefined;
+			const grid    = { show: !mini, size: 0, gap: 0, ticks: { show: false }, grid: { stroke: color + '33', width: 1 }, values: (u, splits, ai, space, incr, out) => {
+				for (let i = 0; i < splits.length; i++) out[i] = '';
+				out.length = splits.length;
+				return out;
+			} };
+			const data    = [ring.x, ...lines.map(l => l.column)];
+			let shownTop  = max;
+			const u = new uPlot({
+				width: box.clientWidth || 300,
+				height: box.clientHeight || 100,
+				padding: [0, 0, 0, 0],
+				legend: { show: false },
+				cursor: mini ? { show: false } : { sync, points: { show: false }, y: false },
+				scales: {
+					x: { time: true, span: SPAN, smooth: +$('fps').value, layer: $('move').value == 'layers' },
+					y: { hold: false, range: (u, data) => {
+						const v = max ?? niceTop(Math.max(1, data[1] || 1) * 1.05);
+						if (caption && v !== shownTop) caption.textContent = `${shownTop = v} MB/s`;
+						data[0] = 0;
+						data[1] = v;
+						return data;
+					} },
+				},
+				series: [{}, ...lines.map(l => ({ stroke: color, width: 1, fill: l.fill ? color + '22' : undefined, dash: l.dash, points: { show: false }, spanGaps: true, maxGap: 2 }))],
+				axes: [grid, grid],
+				onLoadRange: mini ? undefined : loadRange,
+			}, data, box);
+			const chart = { u, box, update: () => u.setData(data, { ring, fit: false }) };
+			chart.update();
+			chart.observer = new ResizeObserver(() => box.clientWidth && box.clientHeight && u.setSize({ width: box.clientWidth, height: box.clientHeight }));
+			chart.observer.observe(box);
+			charts.push(chart);
+			return chart;
+		}
+
+		history(Date.now() / 1000 - 600);
+
+		const [miniCpu, miniMemory, miniDisk] = document.querySelectorAll('.mini');
+		graph(miniCpu,    { ring: cpu,    color: '#3c9fe4', max: 100, mini: true, lines: [{ column: load, fill: true }] });
+		graph(miniMemory, { ring: memory, color: '#b06de0', max: TOTAL_GB, mini: true, lines: [{ column: used, fill: true }] });
+		graph(miniDisk,   { ring: disks[0].ring, color: '#6cba3c', max: 100, mini: true, lines: [{ column: disks[0].active, fill: true }] });
+
+		graph($('total'), { ring: cpu, color: '#3c9fe4', max: 100, title: '% Utilization', top: '100%', lines: [{ column: load, fill: true }] });
+		graph($('used'), { ring: memory, color: '#b06de0', max: TOTAL_GB, title: 'Memory usage', top: TOTAL_GB + ' GB', lines: [{ column: used, fill: true }] });
+		for (let k = 0; k < 2; k++) {
+			const { ring, active, read, write } = disks[k];
+			graph($('active' + k), { ring, color: '#6cba3c', max: 100, title: `Disk ${k}: active time`, top: '100%', lines: [{ column: active, fill: true }] });
+			graph($('transfer' + k), { ring, color: '#6cba3c', title: `Disk ${k}: read (solid), write (dashed)`, top: '', lines: [{ column: read, fill: true }, { column: write, dash: [4, 3] }] });
+		}
+
+		// One chart per logical processor, all on the same ring. A chart scrolled out of view does not draw.
+		let cores = [];
+		function showCores(n) {
+			for (const c of cores) {
+				c.observer.disconnect();
+				c.u.destroy();
+				charts.splice(charts.indexOf(c), 1);
+			}
+			$('cores').textContent = '';
+			cores = Array.from({ length: n }, (_, i) => {
+				const box = $('cores').appendChild(document.createElement('div'));
+				box.className = 'plot';
+				box.title = 'CPU ' + i;
+				return graph(box, { ring: cpu, color: '#3c9fe4', max: 100, lines: [{ column: core[i], fill: true }] });
+			});
+		}
+
+		function view() {
+			const perCore = $('view').value === 'cores';
+			$('total').classList.toggle('hidden', perCore);
+			$('cores').classList.toggle('hidden', !perCore);
+			$('count').classList.toggle('hidden', !perCore);
+			showCores(perCore ? +$('count').value : 0);
+		}
+		$('view').onchange = $('count').onchange = view;
+
+		for (const b of document.querySelectorAll('nav button'))
+			b.onclick = () => {
+				for (const e of document.querySelectorAll('nav button, section')) e.classList.toggle('active', e === b || e.id === b.dataset.page);
+			};
+
+		const readouts = document.querySelectorAll('nav b');
+		function update() {
+			for (const c of charts) c.update();
+			const c = cpu.head + cpu.count - 1 & cpu.mask, m = memory.head + memory.count - 1 & memory.mask;
+			$('util').textContent  = readouts[0].textContent = load[c].toFixed(0) + '%';
+			$('temp').textContent  = temp[c].toFixed(0) + ' °C';
+			$('inUse').textContent = readouts[1].textContent = used[m].toFixed(1) + ' GB';
+			$('avail').textContent = (TOTAL_GB - used[m]).toFixed(1) + ' GB';
+			$('comp').firstElementChild.style.width = used[m] / TOTAL_GB * 100 + '%';
+			const { ring, active } = disks[0];
+			readouts[2].textContent = active[ring.head + ring.count - 1 & ring.mask].toFixed(0) + '%';
+		}
+
+		let paused = false, downUntil = 0, next = Date.now() / 1000;
+		let frameStart = 0, dataMs = 0, spent = 0, frames = 0, shown = performance.now();
+		const started = () => frameStart = performance.now();
+		const drawn   = () => {
+			spent += dataMs + performance.now() - frameStart;
+			frames++;
+		};
+
+		function tick(now) {
+			const rate = +$('rate').value, time = Date.now() / 1000;
+			// samples stand on an even grid of time; after a break it starts again
+			if (paused || now < downUntil || time - next > .5) next = time;
+			const fresh = !paused && now >= downUntil && next <= time;
+			if (fresh) {
+				for (; next <= time; next += 1 / rate) sample(next, 1 / rate);
+				// the first frame callback runs before the charts draw, the second after
+				requestAnimationFrame(started);
+				const t0 = performance.now();
+				update();
+				dataMs = performance.now() - t0;
+				queueMicrotask(() => requestAnimationFrame(drawn));
+			}
+			if (now - shown > 500 && frames) {
+				$('status').textContent = `${charts.length} charts · ${(cpu.count + memory.count + disks[0].ring.count + disks[1].ring.count).toLocaleString('en-US')} rows in ${2 + disks.length} rings · ${(spent / frames).toFixed(1)} ms of script per update`;
+				spent = frames = 0;
+				shown = now;
+			}
+			requestAnimationFrame(tick);
+		}
+		requestAnimationFrame(tick);
+
+		$('fps').onchange   = () => { for (const c of charts) c.u.scales.x.smooth = +$('fps').value; };
+		$('move').onchange  = () => { for (const c of charts) c.u.scales.x.layer = $('move').value == 'layers'; };
+		$('pause').onclick = () => $('pause').textContent = (paused = !paused) ? 'Resume' : 'Pause';
+		$('drop').onclick  = () => downUntil = performance.now() + 5000;
+		$('live').onclick  = () => {
+			for (const c of charts) c.u.setScale('x', { min: undefined, max: undefined });
+		};
+	</script>
+</body>
+</html>

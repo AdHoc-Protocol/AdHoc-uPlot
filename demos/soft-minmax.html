@@ -1,0 +1,192 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Soft Min/Max</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+		<style>
+			.uplot {
+				display: inline-block;
+				width: min-content;
+				vertical-align: top;
+			}
+
+			p {
+				margin: 0;
+				padding: 10px;
+			}
+
+			button {
+				position: absolute;
+				left: 100px;
+				top: 100px;
+				z-index: 100; /* Added to ensure button stays on top of graphs */
+			}
+		</style>
+	</head>
+	<body>
+		<script type="module">
+			import uPlot from '/src/uPlot.ts';
+
+			function h1(text) {
+				const el = document.createElement("h1");
+				el.textContent = text;
+				document.body.appendChild(el);
+			};
+
+			const opts = {
+				width: 400,
+				height: 400,
+				scales: {
+					x: {time: false}
+				},
+				series: [
+					{},
+					{
+						stroke: "#5b8cff",
+						fill: "rgba(91,140,255,0.1)",
+					},
+				],
+			};
+
+		//	h1("");
+
+			const data = [
+				[0,10],
+				[5,12],
+			];
+
+			let plots = [
+				{
+					title: "min: {soft: 0, mode: 'never'}",
+					descr: "With min.mode: 'never' or no min.soft, the scaleMin will always be a constant % [of the full range] below dataMin.",
+					scales: {
+						y: {
+							range: {
+								min: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'never',
+								},
+								max: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'beyond-pad',
+								},
+							}
+						},
+					},
+				},
+				{
+					title: "min: {soft: 0, mode: 'always'}",
+					descr: "With min.mode: 'always', the scaleMin will be min.soft unless dataMin goes below it. This is probably how most would expect a softMin setting to behave.",
+					scales: {
+						y: {
+							range: {
+								min: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'always',
+								},
+								max: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'beyond-pad',
+								},
+							}
+						},
+					},
+				},
+				{
+					title: "min: {soft: 0, mode: 'beyond-pad'}",
+					descr: "With min.mode: 'beyond-pad', the scaleMin will be min.soft unless (dataMin - pad) goes below it.",
+					scales: {
+						y: {
+							range: {
+								min: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'beyond-pad',
+								},
+								max: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'beyond-pad',
+								},
+							}
+						},
+					},
+				},
+				{
+					title: "min: {soft: 0, mode: 'within-pad'}",
+					descr: "With min.mode: 'within-pad', the scaleMin will be a constant % [of the full range] below dataMin until (dataMin - pad) goes below it. This is uPlot's default mode - it provides a conditioned softMin - keeping more vertical resolution when the value range is small and far from softMin.",
+					scales: {
+						y: {
+							range: {
+								min: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'within-pad',
+								},
+								max: {
+									pad: 0.2,
+									soft: 0,
+									mode: 'within-pad',
+								},
+							}
+						},
+					},
+				},
+			];
+
+			plots = plots.map(o => {
+				const u = new uPlot(uPlot.assign({}, opts, o), data, document.body);
+				const p = document.createElement("p");
+				p.textContent = o.descr;
+				u.root.appendChild(p);
+				return u;
+			});
+
+			const opts2 = uPlot.assign({}, opts, {
+				title: "min: {soft: -1, mode: 'beyond-pad'}, max: {soft: 1, mode: 'beyond-pad'}",
+				scales: {
+					y: {
+						range: {
+							min: {
+								soft: -1,
+								mode: 'beyond-pad',
+								pad: 0.2,
+							},
+							max: {
+								soft: 1,
+								mode: 'beyond-pad',
+								pad: 0.2,
+							},
+						}
+					},
+				}
+			});
+
+			const u = new uPlot(opts2, [
+				[1,2],
+				[0,0],
+			], document.body);
+
+			function dataMaxIncr() {
+				setInterval(() => {
+				//	data[1][0] -= 0.1;
+					data[1][1] += .1;
+					plots.forEach(u => {
+						u.setData(data);
+					});
+				}, 50);
+			}
+
+			window.dataMaxIncr = dataMaxIncr;
+		</script>
+		<button onclick="dataMaxIncr()">▶ dataMax++</button>
+	</body>
+</html>

@@ -1,0 +1,194 @@
+<!-- uPlot Demo: Zero-Copy Ring Buffer with "Count" Feature -->
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Ring Buffer: Fill & Roll</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <link rel="stylesheet" href="/src/uPlot.css">
+    <link rel="stylesheet" href="dark.css">
+    <style>
+        body {
+            font-family: system-ui, sans-serif;
+            background: #111;
+            color: #ccc;
+            margin: 0;
+            padding: 20px;
+        }
+
+        h2 {
+            border-bottom: 1px solid #333;
+            padding-bottom: 10px;
+        }
+
+        .chart-container {
+            margin-bottom: 40px;
+        }
+
+        .stat {
+            font-size: 12px;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        .highlight {
+            color: #fff;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+<h2 id="wait">Loading data...</h2>
+
+<div class="chart-container">
+    <h3>1. Zero-Copy Ring Buffer (Fill &rarr; Roll)</h3>
+    <!-- uPlot.Ring holds capacity - 1 rows: the spare slot is the next one to write -->
+    <p>
+        Physical Capacity: 4096 (Power of 2).<br>
+        <strong>Feature Test:</strong> Starts empty. `count` grows until capacity, then `head` rotates.<br>
+        Zero Allocations. Zero Slicing.
+    </p>
+    <div id="chart1"></div>
+    <div id="status1" class="stat">Waiting...</div>
+</div>
+
+<div class="chart-container">
+    <h3>2. Traditional Array (Slicing)</h3>
+    <p>Allocates new arrays every frame via `.slice()`.</p>
+    <div id="chart2"></div>
+    <div id="status2" class="stat">Waiting...</div>
+</div>
+
+<script type="module">
+    import uPlot from '/src/uPlot.ts';
+
+    // --- Data Preparation ---
+    function round2(val) {
+        return Math.round(val * 100) / 100;
+    }
+
+    function round3(val) {
+        return Math.round(val * 1000) / 1000;
+    }
+
+    function prepData(packed) {
+        const numFields = packed[0];
+        packed = packed.slice(numFields + 1);
+        const data = [
+            Array(packed.length / numFields),
+            Array(packed.length / numFields),
+            Array(packed.length / numFields),
+            Array(packed.length / numFields),
+        ];
+        for (let i = 0, j = 0; i < packed.length; i += numFields, j++) {
+            data[0][j] = packed[i] * 60;
+            data[1][j] = round3(100 - packed[i + 1]);
+            data[2][j] = round2(100 * packed[i + 5] / (packed[i + 5] + packed[i + 6]));
+            data[3][j] = packed[i + 3];
+        }
+        return data;
+    }
+
+    const opts = {
+        width: 1000,
+        height: 300,
+        series: [
+            {},
+            {label: "CPU", scale: "%", stroke: "#ff6b6b", value: (u, v) => v?.toFixed(1) + "%"},
+            {label: "RAM", scale: "%", stroke: "#5b8cff", value: (u, v) => v?.toFixed(1) + "%"},
+            {label: "TCP", scale: "mb", stroke: "#3fcf7f", value: (u, v) => v?.toFixed(2) + "MB"}
+        ],
+        axes: [
+            {},
+            {scale: '%', values: (u, vals) => vals.map(v => v + "%")},
+            {side: 'right', scale: 'mb', values: (u, vals) => vals.map(v => v + "MB"), grid: {show: false}},
+        ]
+    };
+
+    function runDemo(sourceData) {
+
+        // --- DEMO 1: NEW "COUNT" FEATURE ---
+
+        // 1. Setup Static Memory
+        const capacity = 4096;
+
+        // Typed columns allocated ONCE; the ring keeps head and count
+        const ring     = new uPlot.Ring(capacity);
+        const cpu      = ring.column(Float32Array);
+        const ram      = ring.column(Float32Array);
+        const tcp      = ring.column(Float32Array);
+        const ringData = [ring.x, cpu, ram, tcp];
+        let srcIdx = 0;
+
+        const u1 = new uPlot(opts, undefined, document.getElementById("chart1"));
+        u1.setData(ringData, { ring });
+        const status1 = document.getElementById("status1");
+
+        // Loop
+        setInterval(() => {
+            const chunkSize = 4; // Add 4 points per frame
+
+            for (let k = 0; k < chunkSize; k++) {
+                if (srcIdx >= sourceData[0].length) srcIdx = 0;
+
+                const slot = ring.next;
+
+                cpu[slot] = sourceData[1][srcIdx];
+                ram[slot] = sourceData[2][srcIdx];
+                tcp[slot] = sourceData[3][srcIdx];
+                ring.append(sourceData[0][srcIdx]); // a full ring gives up its oldest row
+
+                srcIdx++;
+            }
+
+            // the full-capacity columns, of which uPlot renders `ring.count` rows from slot `ring.head`
+            u1.setData(ringData, { ring, fit: false });
+
+            status1.innerHTML = `Head: <span class="highlight">${ring.head}</span> | Count: <span class="highlight">${ring.count}</span> / ${capacity - 1}`;
+
+        }, 20);
+
+        // --- DEMO 2: OLD STYLE (Comparison) ---
+
+        const u2 = new uPlot(opts, [[], [], [], []], document.getElementById("chart2"));
+        const arrData = [[], [], [], []];
+        let srcIdx2   = 0;
+
+        setInterval(() => {
+            const chunkSize = 4;
+            for (let k = 0; k < chunkSize; k++) {
+                if (srcIdx2 >= sourceData[0].length) srcIdx2 = 0;
+
+                // Push to array
+                arrData[0].push(sourceData[0][srcIdx2]);
+                arrData[1].push(sourceData[1][srcIdx2]);
+                arrData[2].push(sourceData[2][srcIdx2]);
+                arrData[3].push(sourceData[3][srcIdx2]);
+                srcIdx2++;
+            }
+
+            // Slice to keep window size
+            if (arrData[0].length > capacity) {
+                arrData[0] = arrData[0].slice(-capacity);
+                arrData[1] = arrData[1].slice(-capacity);
+                arrData[2] = arrData[2].slice(-capacity);
+                arrData[3] = arrData[3].slice(-capacity);
+            }
+
+            // Allocation Heavy: Passing new arrays every time
+            u2.setData(arrData);
+
+            document.getElementById("status2").textContent = `Array Length: ${arrData[0].length}`;
+        }, 20);
+
+        document.getElementById("wait").textContent = "Streaming Active";
+    }
+
+    fetch("../bench/data.json").then(r => r.json()).then(packed => {
+        runDemo(prepData(packed));
+    });
+
+</script>
+</body>
+</html>

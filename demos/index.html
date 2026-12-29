@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>AdHoc-uPlot demos</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<style>
+		:root { color-scheme: dark; }
+		* { box-sizing: border-box; }
+		body { margin: 0; background: #0f1115; color: #e7e9ee; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+		a { color: inherit; text-decoration: none; }
+		header { position: relative; height: 330px; overflow: hidden; border-bottom: 1px solid #232833; }
+		#hero { position: absolute; inset: 0; opacity: .75; }
+		/* a background: the wheel and a finger must scroll the page */
+		#hero, #hero * { pointer-events: none !important; }
+		.title { position: relative; max-width: 1280px; margin: 0 auto; padding: 44px 24px; pointer-events: none; text-shadow: 0 2px 12px #0f1115, 0 0 4px #0f1115; }
+		.title a { pointer-events: auto; }
+		h1 { margin: 0; font-size: clamp(32px, 6vw, 56px); line-height: 1.1; }
+		h1 em { font-style: normal; background: linear-gradient(90deg, #4cc2ff, #b98cff, #7ee081); background-clip: text; color: transparent; text-shadow: none; }
+		.title p { max-width: 620px; font-size: 18px; color: #c3c9d4; }
+		.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+		.actions a { padding: 10px 20px; border-radius: 8px; border: 1px solid #3a4152; background: #171b23cc; font-weight: 600; }
+		.actions a:first-child { background: #2f7fd0; border-color: #2f7fd0; text-shadow: none; }
+		.actions a:hover { filter: brightness(1.2); }
+		main { max-width: 1280px; margin: 0 auto; padding: 0 24px 60px; }
+		.bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0; background: #0f1115f2; }
+		.bar input, .bar button { background: #171b23; color: inherit; border: 1px solid #2b3140; border-radius: 20px; padding: 6px 14px; font: inherit; font-size: 14px; }
+		.bar input { flex: 1; min-width: 180px; }
+		.bar button { cursor: pointer; }
+		.bar button.on { background: #2f7fd0; border-color: #2f7fd0; }
+		.bar i { font-style: normal; opacity: .55; }
+		.feature { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: center; margin-top: 18px; padding: 18px; border: 1px solid #2f4d70; border-radius: 14px; background: linear-gradient(135deg, #15202e, #171b23); }
+		.feature img { width: 100%; height: auto; border-radius: 8px; }
+		.feature b { display: block; font-size: 28px; }
+		.feature strong { display: inline-block; margin-top: 14px; color: #4cc2ff; }
+		h2 { margin: 36px 0 0; font-size: 22px; }
+		section > p { margin: 2px 0 14px; color: #8d95a5; }
+		.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+		.card, .feature { transition: transform .15s, border-color .15s, box-shadow .15s; }
+		.card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #252b37; border-radius: 12px; background: #171b23; }
+		.card:hover, .feature:hover { transform: translateY(-4px); border-color: #4cc2ff; box-shadow: 0 10px 28px #0008; }
+		.card img { width: 100%; height: auto; aspect-ratio: 8 / 5; background: #15181e; border-bottom: 1px solid #252b37; }
+		.card b { padding: 10px 14px 0; }
+		.card span { padding: 0 14px 12px; color: #8d95a5; font-size: 13px; }
+		[hidden] { display: none !important; }
+		#none { padding: 40px 0; text-align: center; color: #8d95a5; }
+		@media (max-width: 760px) { .feature { grid-template-columns: 1fr; } }
+	</style>
+</head>
+<body>
+	<header>
+		<div id="hero"></div>
+		<div class="title">
+			<h1><em>AdHoc-uPlot</em> demos</h1>
+			<p>A small canvas chart for live and very large time series. The lines behind this text are the library at work, drawn again at every frame.</p>
+			<div class="actions">
+				<a href="dashboard.html">Open the live dashboard</a>
+				<a href="https://github.com/AdHoc-Protocol/AdHoc-uPlot">Code and docs on GitHub</a>
+			</div>
+		</div>
+	</header>
+
+	<main>
+	<div class="bar">
+		<input id="find" type="search" placeholder="Search 76 demos: ring, bars, zoom, log..." aria-label="Search demos">
+		<button class="on" data-group="">All</button>
+		<button data-group="live">Live data <i>10</i></button>
+		<button data-group="types">Chart types <i>19</i></button>
+		<button data-group="input">Cursor and interaction <i>14</i></button>
+		<button data-group="scales">Scales and axes <i>19</i></button>
+		<button data-group="data">Data and gaps <i>7</i></button>
+		<button data-group="style">Themes and drawing <i>6</i></button>
+	</div>
+
+	<a class="feature" href="dashboard.html">
+		<img src="thumbs/dashboard.jpg" alt="The live dashboard" width="640" height="400">
+		<div>
+			<b>Live dashboard</b>
+			CPU, memory and disks from shared ring buffers. Up to 1000 samples per second, a chart for each of 128 processors,
+			history that loads while you drag, and a link that you can break.
+			<br><strong>Open it &rarr;</strong>
+		</div>
+	</a>
+
+	<section id="live">
+		<h2>Live data</h2>
+		<p>Rows arrive, the chart follows. The reason this fork exists.</p>
+		<div class="grid">
+			<a class="card" href="ring-buffer-stream.html"><img src="thumbs/ring-buffer-stream.jpg" alt="" width="640" height="400" loading="lazy"><b>Ring buffer basics</b><span>One row per frame into a uPlot.Ring</span></a>
+			<a class="card" href="ring-buffer-batch.html"><img src="thumbs/ring-buffer-batch.jpg" alt="" width="640" height="400" loading="lazy"><b>100 kHz sensor</b><span>Batches of samples into a 32K window</span></a>
+			<a class="card" href="ring-buffer-history.html"><img src="thumbs/ring-buffer-history.jpg" alt="" width="640" height="400" loading="lazy"><b>10 million points of history</b><span>Pan into the past through a 65K window</span></a>
+			<a class="card" href="ring-buffer-perf.html"><img src="thumbs/ring-buffer-perf.jpg" alt="" width="640" height="400" loading="lazy"><b>Ring against shift()</b><span>Watch the cost of the old way grow</span></a>
+			<a class="card" href="stream-ringbuffer.html"><img src="thumbs/stream-ringbuffer.jpg" alt="" width="640" height="400" loading="lazy"><b>Paged loader</b><span>History that loads while you drag</span></a>
+			<a class="card" href="stream-data.html"><img src="thumbs/stream-data.jpg" alt="" width="640" height="400" loading="lazy"><b>Ring against slice()</b><span>Two ways to stream, side by side</span></a>
+			<a class="card" href="stream-data3.html"><img src="thumbs/stream-data3.jpg" alt="" width="640" height="400" loading="lazy"><b>Data stream</b><span>Sliding slices of a long record</span></a>
+			<a class="card" href="sine-stream.html"><img src="thumbs/sine-stream.jpg" alt="" width="640" height="400" loading="lazy"><b>Six sine waves</b><span>3600 points of lookback at 60 Hz</span></a>
+			<a class="card" href="pixel-align.html"><img src="thumbs/pixel-align.jpg" alt="" width="640" height="400" loading="lazy"><b>Smooth scrolling</b><span>Stop a streaming line from shivering</span></a>
+		</div>
+	</section>
+
+	<section id="types">
+		<h2>Chart types</h2>
+		<p>Lines, areas, bars, candles, lanes and heatmaps.</p>
+		<div class="grid">
+			<a class="card" href="line-paths.html"><img src="thumbs/line-paths.jpg" alt="" width="640" height="400" loading="lazy"><b>Lines, steps, splines, bars</b><span>Every built-in path builder</span></a>
+			<a class="card" href="area-fill.html"><img src="thumbs/area-fill.jpg" alt="" width="640" height="400" loading="lazy"><b>Areas</b><span>Filled above and below zero</span></a>
+			<a class="card" href="stacked-series.html"><img src="thumbs/stacked-series.jpg" alt="" width="640" height="400" loading="lazy"><b>Stacked series</b><span>Layers that add up</span></a>
+			<a class="card" href="high-low-bands.html"><img src="thumbs/high-low-bands.jpg" alt="" width="640" height="400" loading="lazy"><b>High and low bands</b><span>A range around the line</span></a>
+			<a class="card" href="candlestick-ohlc.html"><img src="thumbs/candlestick-ohlc.jpg" alt="" width="640" height="400" loading="lazy"><b>Candlesticks</b><span>Open, high, low, close and volume</span></a>
+			<a class="card" href="box-whisker.html"><img src="thumbs/box-whisker.jpg" alt="" width="640" height="400" loading="lazy"><b>Box and whisker</b><span>Spread and outliers of each run</span></a>
+			<a class="card" href="multi-bars.html"><img src="thumbs/multi-bars.jpg" alt="" width="640" height="400" loading="lazy"><b>Multi-series bars</b><span>Labels, colors, both orientations</span></a>
+			<a class="card" href="bars-grouped-stacked.html"><img src="thumbs/bars-grouped-stacked.jpg" alt="" width="640" height="400" loading="lazy"><b>Grouped and stacked bars</b><span>Side by side or on top</span></a>
+			<a class="card" href="bars-values-autosize.html"><img src="thumbs/bars-values-autosize.jpg" alt="" width="640" height="400" loading="lazy"><b>Bars with values</b><span>Text that fits the bar</span></a>
+			<a class="card" href="thin-bars-stroke-fill.html"><img src="thumbs/thin-bars-stroke-fill.jpg" alt="" width="640" height="400" loading="lazy"><b>Thin bars</b><span>Stroke and fill at one pixel</span></a>
+			<a class="card" href="state-timeline.html"><img src="thumbs/state-timeline.jpg" alt="" width="640" height="400" loading="lazy"><b>State timeline and CPU heatmap</b><span>Link up or down, load per core</span></a>
+			<a class="card" href="timeline-discrete.html"><img src="thumbs/timeline-discrete.jpg" alt="" width="640" height="400" loading="lazy"><b>Discrete states</b><span>Sequences of states per device</span></a>
+			<a class="card" href="latency-heatmap.html"><img src="thumbs/latency-heatmap.jpg" alt="" width="640" height="400" loading="lazy"><b>Latency heatmap</b><span>About 35,000 samples by density</span></a>
+			<a class="card" href="scatter.html"><img src="thumbs/scatter.jpg" alt="" width="640" height="400" loading="lazy"><b>Scatter and bubbles</b><span>Thousands of points</span></a>
+			<a class="card" href="mass-spectrum.html"><img src="thumbs/mass-spectrum.jpg" alt="" width="640" height="400" loading="lazy"><b>Mass spectrum</b><span>Sharp peaks from a real record</span></a>
+			<a class="card" href="wind-direction.html"><img src="thumbs/wind-direction.jpg" alt="" width="640" height="400" loading="lazy"><b>Wind direction</b><span>Arrows drawn over the data</span></a>
+			<a class="card" href="gantt.html"><img src="thumbs/gantt.jpg" alt="" width="640" height="400" loading="lazy"><b>Gantt chart</b><span>Tasks, links and today</span></a>
+			<a class="card" href="sparklines.html"><img src="thumbs/sparklines.jpg" alt="" width="640" height="400" loading="lazy"><b>Sparklines</b><span>A table full of tiny charts</span></a>
+			<a class="card" href="sparklines-bars.html"><img src="thumbs/sparklines-bars.jpg" alt="" width="640" height="400" loading="lazy"><b>Sparklines with floating bars</b><span>Gains up, losses down</span></a>
+		</div>
+	</section>
+
+	<section id="input">
+		<h2>Cursor and interaction</h2>
+		<p>Zoom, pan, hover, sync and measure.</p>
+		<div class="grid">
+			<a class="card" href="sync-cursor.html"><img src="thumbs/sync-cursor.jpg" alt="" width="640" height="400" loading="lazy"><b>Synced charts</b><span>One cursor over many charts</span></a>
+			<a class="card" href="timeseries-discrete.html"><img src="thumbs/timeseries-discrete.jpg" alt="" width="640" height="400" loading="lazy"><b>Synced, shifted series</b><span>Numbers and states together</span></a>
+			<a class="card" href="focus-cursor.html"><img src="thumbs/focus-cursor.jpg" alt="" width="640" height="400" loading="lazy"><b>Focus the closest line</b><span>The other lines fade</span></a>
+			<a class="card" href="cursor-snap.html"><img src="thumbs/cursor-snap.jpg" alt="" width="640" height="400" loading="lazy"><b>Cursor snap</b><span>The crosshair steps on a grid</span></a>
+			<a class="card" href="tooltips.html"><img src="thumbs/tooltips.jpg" alt="" width="640" height="400" loading="lazy"><b>Tooltips</b><span>The basic plugin</span></a>
+			<a class="card" href="cursor-tooltip.html"><img src="thumbs/cursor-tooltip.jpg" alt="" width="640" height="400" loading="lazy"><b>Placed tooltips</b><span>They stay inside the chart</span></a>
+			<a class="card" href="tooltips-closest.html"><img src="thumbs/tooltips-closest.jpg" alt="" width="640" height="400" loading="lazy"><b>Closest point</b><span>Hover, click and more</span></a>
+			<a class="card" href="nearest-non-null.html"><img src="thumbs/nearest-non-null.jpg" alt="" width="640" height="400" loading="lazy"><b>Nearest value</b><span>The cursor skips gaps</span></a>
+			<a class="card" href="axis-indicators.html"><img src="thumbs/axis-indicators.jpg" alt="" width="640" height="400" loading="lazy"><b>Values on the axes</b><span>The hovered value rides the axis</span></a>
+			<a class="card" href="measure-datums.html"><img src="thumbs/measure-datums.jpg" alt="" width="640" height="400" loading="lazy"><b>Measure with keys</b><span>Set datums and read the difference</span></a>
+			<a class="card" href="y-scale-drag.html"><img src="thumbs/y-scale-drag.jpg" alt="" width="640" height="400" loading="lazy"><b>Drag the axes</b><span>Move and stretch a scale</span></a>
+			<a class="card" href="trendlines.html"><img src="thumbs/trendlines.jpg" alt="" width="640" height="400" loading="lazy"><b>Trendlines</b><span>Fitted to what you see</span></a>
+			<a class="card" href="scroll-sync.html"><img src="thumbs/scroll-sync.jpg" alt="" width="640" height="400" loading="lazy"><b>Charts in a scrolling box</b><span>The cursor stays true</span></a>
+			<a class="card" href="add-del-series.html"><img src="thumbs/add-del-series.jpg" alt="" width="640" height="400" loading="lazy"><b>Add and remove series</b><span>At run time</span></a>
+		</div>
+	</section>
+
+	<section id="scales">
+		<h2>Scales and axes</h2>
+		<p>Logarithms, time zones, months and custom maps.</p>
+		<div class="grid">
+			<a class="card" href="../bench/uPlot.html"><img src="thumbs/uPlot.jpg" alt="" width="640" height="400" loading="lazy"><b>Two scales, many series</b><span>A week of server events</span></a>
+			<a class="card" href="axis-control.html"><img src="thumbs/axis-control.jpg" alt="" width="640" height="400" loading="lazy"><b>Axis layout and style</b><span>Sides, sizes, grid and ticks</span></a>
+			<a class="card" href="axis-autosize.html"><img src="thumbs/axis-autosize.jpg" alt="" width="640" height="400" loading="lazy"><b>Axis auto size</b><span>Room for the longest label</span></a>
+			<a class="card" href="dependent-scale.html"><img src="thumbs/dependent-scale.jpg" alt="" width="640" height="400" loading="lazy"><b>Dependent scales</b><span>Fahrenheit and Celsius</span></a>
+			<a class="card" href="log-scales.html"><img src="thumbs/log-scales.jpg" alt="" width="640" height="400" loading="lazy"><b>Logarithmic, real data</b><span>Six orders of magnitude</span></a>
+			<a class="card" href="log-scales2.html"><img src="thumbs/log-scales2.jpg" alt="" width="640" height="400" loading="lazy"><b>Log 2 and log 10</b><span>Splits and formats</span></a>
+			<a class="card" href="arcsinh-scales.html"><img src="thumbs/arcsinh-scales.jpg" alt="" width="640" height="400" loading="lazy"><b>Inverse hyperbolic sine</b><span>Log-like, with zero and negatives</span></a>
+			<a class="card" href="custom-scales.html"><img src="thumbs/custom-scales.jpg" alt="" width="640" height="400" loading="lazy"><b>Custom scales</b><span>Weibull and friends</span></a>
+			<a class="card" href="nice-scale.html"><img src="thumbs/nice-scale.jpg" alt="" width="640" height="400" loading="lazy"><b>Nice numbers</b><span>Round ticks</span></a>
+			<a class="card" href="soft-minmax.html"><img src="thumbs/soft-minmax.jpg" alt="" width="640" height="400" loading="lazy"><b>Soft limits</b><span>Zero stays until data needs more</span></a>
+			<a class="card" href="scale-padding.html"><img src="thumbs/scale-padding.jpg" alt="" width="640" height="400" loading="lazy"><b>Scale padding</b><span>Flat data and edge cases</span></a>
+			<a class="card" href="scales-dir-ori.html"><img src="thumbs/scales-dir-ori.jpg" alt="" width="640" height="400" loading="lazy"><b>Direction and orientation</b><span>Rotate and mirror</span></a>
+			<a class="card" href="sync-y-zero.html"><img src="thumbs/sync-y-zero.jpg" alt="" width="640" height="400" loading="lazy"><b>Zero in one place</b><span>Three y axes aligned</span></a>
+			<a class="card" href="grid-over-series.html"><img src="thumbs/grid-over-series.jpg" alt="" width="640" height="400" loading="lazy"><b>Grid over the data</b><span>Draw order</span></a>
+			<a class="card" href="y-shifted-series.html"><img src="thumbs/y-shifted-series.jpg" alt="" width="640" height="400" loading="lazy"><b>Shifted series</b><span>One lane for each core</span></a>
+			<a class="card" href="timezones-dst.html"><img src="thumbs/timezones-dst.jpg" alt="" width="640" height="400" loading="lazy"><b>Time zones and DST</b><span>The hour that does not exist</span></a>
+			<a class="card" href="months.html"><img src="thumbs/months.jpg" alt="" width="640" height="400" loading="lazy"><b>Months</b><span>Uneven month widths</span></a>
+			<a class="card" href="months-ru.html"><img src="thumbs/months-ru.jpg" alt="" width="640" height="400" loading="lazy"><b>Month names in Russian</b><span>Localised time axis</span></a>
+			<a class="card" href="time-periods.html"><img src="thumbs/time-periods.jpg" alt="" width="640" height="400" loading="lazy"><b>Compare periods</b><span>Years over each other</span></a>
+		</div>
+	</section>
+
+	<section id="data">
+		<h2>Data and gaps</h2>
+		<p>Missing values, alignment, smoothing and size.</p>
+		<div class="grid">
+			<a class="card" href="missing-data.html"><img src="thumbs/missing-data.jpg" alt="" width="640" height="400" loading="lazy"><b>Missing data</b><span>Holes stay holes</span></a>
+			<a class="card" href="path-gap-clip.html"><img src="thumbs/path-gap-clip.jpg" alt="" width="640" height="400" loading="lazy"><b>Gaps and clipping</b><span>Sparse rows against null fills</span></a>
+			<a class="card" href="sparse.html"><img src="thumbs/sparse.jpg" alt="" width="640" height="400" loading="lazy"><b>Sparse data</b><span>Few values, long axis</span></a>
+			<a class="card" href="align-data.html"><img src="thumbs/align-data.jpg" alt="" width="640" height="400" loading="lazy"><b>Cost of alignment</b><span>Join many sources</span></a>
+			<a class="card" href="data-smoothing.html"><img src="thumbs/data-smoothing.jpg" alt="" width="640" height="400" loading="lazy"><b>Smoothing</b><span>Moving average and Savitzky-Golay</span></a>
+			<a class="card" href="points.html"><img src="thumbs/points.jpg" alt="" width="640" height="400" loading="lazy"><b>Point density</b><span>Markers appear when there is room</span></a>
+			<a class="card" href="no-data.html"><img src="thumbs/no-data.jpg" alt="" width="640" height="400" loading="lazy"><b>No data</b><span>An empty chart still looks right</span></a>
+		</div>
+	</section>
+
+	<section id="style">
+		<h2>Themes and drawing</h2>
+		<p>Make it yours.</p>
+		<div class="grid">
+			<a class="card" href="theme.html"><img src="thumbs/theme.jpg" alt="" width="640" height="400" loading="lazy"><b>Dark and light themes</b><span>Colors from CSS variables</span></a>
+			<a class="card" href="gradients.html"><img src="thumbs/gradients.jpg" alt="" width="640" height="400" loading="lazy"><b>Gradients</b><span>Fill and stroke that follow the scale</span></a>
+			<a class="card" href="draw-hooks.html"><img src="thumbs/draw-hooks.jpg" alt="" width="640" height="400" loading="lazy"><b>Draw hooks</b><span>Paint your own layers</span></a>
+			<a class="card" href="annotations.html"><img src="thumbs/annotations.jpg" alt="" width="640" height="400" loading="lazy"><b>Annotations</b><span>Markers and shaded ranges</span></a>
+			<a class="card" href="resize.html"><img src="thumbs/resize.jpg" alt="" width="640" height="400" loading="lazy"><b>Resize</b><span>The chart follows the window</span></a>
+			<a class="card" href="svg-image.html"><img src="thumbs/svg-image.jpg" alt="" width="640" height="400" loading="lazy"><b>Export a picture</b><span>Chart to PNG</span></a>
+		</div>
+	</section>
+
+	<div id="none" hidden>Nothing matches. Try a shorter word.</div>
+	</main>
+
+	<script type="module">
+		import uPlot from '/src/uPlot.ts';
+
+		// the header: three waves in a ring buffer, scrolling with the clock
+		const ring  = new uPlot.Ring(2048);
+		const waves = [0, 1, 2].map(() => ring.column(Float32Array));
+		const RATE = 50, SPAN = 12;
+		let next = performance.now() / 1000 - SPAN - 1;
+		function feed(until) {
+			for (; next <= until; next += 1 / RATE) {
+				waves.forEach((w, k) => w[ring.next] = Math.sin(next * (.9 + k * .35) + k * 2) * (1 - k * .18) + Math.sin(next * 3.1 + k) * .22 + (Math.random() - .5) * .07 - k * .5);
+				ring.append(next);
+			}
+		}
+		feed(performance.now() / 1000);
+
+		const hero = document.getElementById('hero');
+		const data = [ring.x, ...waves];
+		const u = new uPlot({
+			width: hero.clientWidth, height: hero.clientHeight, padding: [0, 0, 0, 0], pxAlign: 0,
+			legend: { show: false }, cursor: { show: false },
+			scales: { x: { time: false }, y: { range: [-2.4, 2.4] } },
+			axes: [{ show: false }, { show: false }],
+			series: [{}, ...['#4cc2ff', '#b98cff', '#7ee081'].map(c => ({ stroke: c, width: 2, fill: c + '14', fillTo: -2.4, points: { show: false } }))],
+		}, data, hero);
+		new ResizeObserver(() => u.setSize({ width: hero.clientWidth, height: hero.clientHeight })).observe(hero);
+
+		const calm = matchMedia('(prefers-reduced-motion: reduce)');
+		(function frame() {
+			const now = performance.now() / 1000;
+			// back from a hidden tab: no need to make up every missed sample
+			if (now - next > SPAN) next = now - SPAN - 1;
+			feed(now);
+			u.batch(() => {
+				u.setData(data, { ring, fit: false });
+				u.setScale('x', { min: now - SPAN - .05, max: now - .05 });
+			});
+			if (!calm.matches) requestAnimationFrame(frame);
+		})();
+
+		// search and the group buttons
+		const find = document.getElementById('find');
+		let group = '';
+		function filter() {
+			const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+			let shown = 0;
+			for (const section of document.querySelectorAll('section')) {
+				let any = false;
+				for (const card of section.querySelectorAll('.card')) {
+					const text = (card.textContent + ' ' + card.getAttribute('href')).toLowerCase();
+					card.hidden = !words.every(w => text.includes(w));
+					any ||= !card.hidden;
+				}
+				section.hidden = !any || group !== '' && section.id !== group;
+				if (!section.hidden) shown++;
+			}
+			document.querySelector('.feature').hidden = words.length > 0 || group !== '';
+			document.getElementById('none').hidden = shown > 0;
+		}
+		find.oninput = filter;
+		for (const b of document.querySelectorAll('.bar button'))
+			b.onclick = () => {
+				group = b.dataset.group;
+				for (const o of document.querySelectorAll('.bar button')) o.classList.toggle('on', o === b);
+				filter();
+			};
+	</script>
+</body>
+</html>

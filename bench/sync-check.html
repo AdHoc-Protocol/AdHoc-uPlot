@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>uPlot sync check</title>
+	<style>body { margin: 0; font: 12px system-ui; } .chart { display: inline-block; margin: 4px; }</style>
+</head>
+<body>
+<p>Charts a, b, c share a sync group with <code>cursor.sync.x</code>; d joins the group without it. bench/run.mjs drives
+gestures over a and reads the x ranges through <code>window.__ranges()</code>.</p>
+<div id="a" class="chart"></div><div id="b" class="chart"></div><div id="c" class="chart"></div><div id="d" class="chart"></div>
+<script type="module">
+	import uPlot from '/src/index.ts';
+
+	const n = 2000, xs = new Float64Array(n), ys = new Float64Array(n);
+	for (let i = 0; i < n; i++) { xs[i] = 1700000000 + i * 60; ys[i] = Math.sin(i / 50) * 10; }
+
+	const chart = (id, x) => new uPlot({
+		width: 400, height: 200, legend: { show: false },
+		cursor: { sync: { key: 'sync-check', x } },
+		series: [{}, { stroke: 'red' }],
+	}, [xs, ys], document.getElementById(id));
+
+	const charts = window.__charts = { a: chart('a', true), b: chart('b', true), c: chart('c', true), d: chart('d', false) };
+
+	window.__ranges = () => Object.fromEntries(Object.entries(charts).map(([k, u]) => [k, [u.scales.x.min, u.scales.x.max]]));
+	window.__full   = [xs[0], xs[n - 1]];
+	window.__ready  = true;
+</script>
+</body>
+</html>

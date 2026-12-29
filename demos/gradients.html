@@ -1,0 +1,403 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Gradients</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+		<style>
+			.uplot {
+				margin-bottom: 30px;
+				display: inline-block;
+				vertical-align: top;
+			}
+		</style>
+	</head>
+	<body>
+		<script type="module">
+			import uPlot from "/src/uPlot.ts";
+
+			const can = document.createElement("canvas");
+			const ctx = can.getContext("2d");
+
+			function scaleGradient(u, scaleKey, ori, scaleStops, discrete = false) {
+				const scale = u.scales[scaleKey];
+
+				// we want the stop below or at the scaleMax
+				// and the stop below or at the scaleMin, else the stop above scaleMin
+				let minStopIdx;
+				let maxStopIdx;
+
+				for (let i = 0; i < scaleStops.length; i++) {
+					const stopVal = scaleStops[i][0];
+
+					if (stopVal <= scale.min || minStopIdx == null)
+						minStopIdx = i;
+
+					maxStopIdx = i;
+
+					if (stopVal >= scale.max)
+						break;
+				}
+
+				if (minStopIdx == maxStopIdx)
+					return scaleStops[minStopIdx][1];
+
+				let minStopVal = scaleStops[minStopIdx][0];
+				let maxStopVal = scaleStops[maxStopIdx][0];
+
+				if (minStopVal == -Infinity)
+					minStopVal = scale.min;
+
+				if (maxStopVal == Infinity)
+					maxStopVal = scale.max;
+
+				const minStopPos = u.valToPos(minStopVal, scaleKey, true);
+				const maxStopPos = u.valToPos(maxStopVal, scaleKey, true);
+
+				const range = minStopPos - maxStopPos;
+
+				let x0, y0, x1, y1;
+
+				if (ori == 1) {
+					x0 = x1 = 0;
+					y0 = minStopPos;
+					y1 = maxStopPos;
+				}
+				else {
+					y0 = y1 = 0;
+					x0 = minStopPos;
+					x1 = maxStopPos;
+				}
+
+				const grd = ctx.createLinearGradient(x0, y0, x1, y1);
+
+				let prevColor;
+
+				for (let i = minStopIdx; i <= maxStopIdx; i++) {
+					const s = scaleStops[i];
+
+					const stopPos = i == minStopIdx ? minStopPos : i == maxStopIdx ? maxStopPos : u.valToPos(s[0], scaleKey, true);
+					const pct = (minStopPos - stopPos) / range;
+
+					if (discrete && i > minStopIdx)
+						grd.addColorStop(pct, prevColor);
+
+					grd.addColorStop(pct, prevColor = s[1]);
+				}
+
+				return grd;
+			}
+
+			const hzGrad = [
+				[0, "#ff6b6b"],
+			//	[30, "#ff6b6b"],
+
+				[30, "orange"],
+			//	[50, "orange"],
+
+				[50, "#5b8cff"],
+			//	[60, "#5b8cff"],
+			];
+
+			const opts = {
+				title: "Scale-aligned gradient strokes (hz)",
+				width: 800,
+				height: 600,
+				legend: {
+				//	show: false,
+					markers: {
+					//	show: false,
+						stroke: "#ff6b6b",
+					}
+				},
+				cursor: {
+					points: {
+						fill: (u, seriesIdx) => {
+							// seriesIdx doesnt matter if we have same hz gradient for all series that's only dependent on x values
+							const xIdx = u.cursor.idxs[0];
+
+							if (xIdx != null) {
+								const val = u.data[0][u.cursor.idxs[0]];
+
+								for (let i = 0; i < hzGrad.length; i++) {
+									const nextStop = hzGrad[i+1];
+
+									if (nextStop == null || val < nextStop[0])
+										return hzGrad[i][1];
+								}
+							}
+
+							return "black";
+						},
+					}
+				},
+				scales: {
+					x: {
+						time: false,
+					}
+				},
+				series: [
+					{},
+					{
+						label: "Trends",
+						width: 4,
+						stroke: (u, seriesIdx) => {
+							return scaleGradient(u, 'x', 0, hzGrad, true);
+						},
+					},
+				],
+			};
+
+			const data = [
+				[20, 30, 40, 50, 60],
+				[20, 10, 25, 50, 30],
+			];
+
+			const u = new uPlot(opts, data, document.body);
+
+			const vtGrad = [
+				[-100, "#5b8cff"],
+			//	[0, "#5b8cff"],
+				[0, "#ff6b6b"],
+			];
+
+			const opts2 = {
+				title: "Scale-aligned gradient strokes (vt)",
+				width: 800,
+				height: 600,
+				legend: {
+				//	show: false,
+					markers: {
+					//	show: false,
+						stroke: "#ff6b6b",
+					}
+				},
+				cursor: {
+					points: {
+						fill: (u, seriesIdx) => {
+							const xIdx = u.cursor.idxs[seriesIdx];
+
+							if (xIdx != null) {
+								const val = u.data[seriesIdx][xIdx];
+
+								for (let i = vtGrad.length - 1; i >= 0; i--) {
+									const stop = vtGrad[i];
+
+									if (val >= stop[0])
+										return stop[1];
+								}
+							}
+
+							return "black";
+						}
+					}
+				},
+				scales: {
+					x: {
+						time: false,
+					},
+				},
+				series: [
+					{},
+					{
+						label: "Over/Under",
+						width: 4,
+						stroke: (u, seriesIdx) => {
+							return scaleGradient(u, 'y', 1, vtGrad, true);
+						},
+					},
+				],
+			};
+
+			const data2 = [
+				[20, 30, 40, 50, 60],
+				[-5, 10, -2, -30, 30],
+			];
+
+			const u2 = new uPlot(opts2, data2, document.body);
+
+			const vtGrad3 = [
+				[-Infinity, "#5b8cff"],
+			//	[-10,       "#5b8cff"],
+
+				[-10,        "#ff6b6b"],
+			//	[0,          "#ff6b6b"],
+
+				[0,        "#3fcf7f"],
+			//	[Infinity, "#3fcf7f"],
+			];
+
+			const opts3 = {
+				title: "Scale-aligned gradient strokes (vt)",
+				width: 800,
+				height: 600,
+				legend: {
+				//	show: false,
+					markers: {
+					//	show: false,
+						stroke: "#ff6b6b",
+					}
+				},
+				cursor: {
+					points: {
+						fill: (u, seriesIdx) => {
+							const xIdx = u.cursor.idxs[seriesIdx];
+
+							if (xIdx != null) {
+								const val = u.data[seriesIdx][xIdx];
+
+								for (let i = vtGrad3.length - 1; i >= 0; i--) {
+									const stop = vtGrad3[i];
+
+									if (val >= stop[0])
+										return stop[1];
+								}
+							}
+
+							return "black";
+						}
+					}
+				},
+				scales: {
+					x: {
+						time: false,
+					},
+					y: {
+						distr: 'asinh',
+					}
+				},
+				series: [
+					{},
+					{
+						label: "Over/Under",
+						width: 4,
+						stroke: (u, seriesIdx) => {
+							return scaleGradient(u, 'y', 1, vtGrad3, true);
+						},
+					},
+				],
+			};
+
+			const data3 = [
+				[20, 30, 40, 50, 60],
+				[-5, 10, -2, -30, 30],
+			];
+
+			const u3 = new uPlot(opts3, data3, document.body);
+
+			const opts4 = {
+				title: "Scale-aligned gradient fills",
+				width: 800,
+				height: 600,
+				legend: {
+				//	show: false,
+					markers: {
+						fill: (u, seriesIdx) => u.series[seriesIdx].stroke(u, seriesIdx),
+					}
+				},
+				scales: {
+					x: {
+						time: false,
+					}
+				},
+				series: [
+					{},
+					{
+						label: "Tank 1 (red = high pressure)",
+						width: 4,
+						stroke: "lime",
+						fill: (u, seriesIdx) => {
+							const s = u.series[seriesIdx];
+
+							return scaleGradient(u, s.scale, 1, [
+								[30, "#3fcf7f"],
+								[50, "orange"],
+								[60, "#ff6b6b"],
+							]);
+						},
+					},
+					{
+						label: "Tank 2 (red = low pressure)",
+						width: 4,
+						stroke: "#ff79e1",
+						fill: (u, seriesIdx) => {
+							const s = u.series[seriesIdx];
+
+							return scaleGradient(u, s.scale, 1, [
+								[0,  "#ff6b6b"],
+								[10, "orange"],
+								[20, "#3fcf7f"]
+							]);
+						},
+					},
+				],
+			};
+
+			const data4 = [
+				[0, 1, 2, 3, 4, 5],
+				[10, 20, 30, 40, 50, 60],
+				[1, 3, 5, 8, 15, 20],
+			];
+
+			const u4 = new uPlot(opts4, data4, document.body);
+
+			const opts5 = {
+				title: "Data min/max % relative gradient fills",
+				width: 800,
+				height: 600,
+				legend: {
+				//	show: false,
+					markers: {
+						fill: (u, seriesIdx) => u.series[seriesIdx].stroke(u, seriesIdx),
+					}
+				},
+				scales: {
+					x: {
+						time: false,
+					}
+				},
+				series: [
+					{},
+					{
+						label: "Tank 1",
+						width: 4,
+						stroke: "lime",
+						fill: (u, seriesIdx) => {
+							const s = u.series[seriesIdx];
+							const sc = u.scales[s.scale];
+
+							let min = Infinity;
+							let max = -Infinity;
+
+							// get in-view y range for this scale
+							u.series.forEach(ser => {
+								if( !ser.show || ser.scale != s.scale ) return;
+
+								min = Math.min(min, ser.min);
+								max = Math.max(max, ser.max);
+							});
+
+							let range = max - min;
+
+							if (range == 0) {
+								range = sc.max - sc.min;
+								min = sc.min;
+							}
+
+							return scaleGradient(u, s.scale, 1, [
+								[min + range * 0.0,      "#3fcf7f"],
+								[min + range * 0.5,     "orange"],
+								[min + range * 1.0,        "#ff6b6b"],
+							])
+						},
+					},
+				],
+			};
+
+			const u5 = new uPlot(opts5, data4, document.body);
+		</script>
+	</body>
+</html>

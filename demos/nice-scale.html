@@ -1,0 +1,169 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Nice Scale &amp; Ticks</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+		<style>
+			#resize {
+				resize: both;
+				display: inline-block;
+				min-height: 100px;
+				min-width: 100px;
+				background: #1c2028;
+				overflow: hidden; /* Changed to hidden to prevent scrollbar triggers causing infinite resize loops */
+			}
+		</style>
+	</head>
+	<body>
+		<div id="resize"></div>
+
+		<script type="module">
+			import uPlot from '/src/uPlot.ts';
+
+			function niceScale(dataMin, dataMax, maxTicks) {
+				const range = niceNum(dataMax - dataMin, false);
+				// Guard against division by zero if maxTicks is small
+				const incr = niceNum(range / (maxTicks > 1 ? maxTicks - 1 : 1), true);
+
+				return {
+					incr,
+					min: Math.floor(dataMin / incr) * incr,
+					max: Math.ceil(dataMax / incr) * incr,
+				};
+			}
+
+			function niceNum(delta, round) {
+				const exp = Math.floor(Math.log10(delta));
+				const frac = delta / Math.pow(10, exp);
+
+				const niceFrac = round ? (
+					frac < 1.5 ?  1 :
+					frac < 3   ?  (frac > 2.25 ? 2.5 : 2) :
+					frac < 7   ?  5 :
+								 10
+				) : (
+					frac <= 1  ?  1 :
+					frac <= 2  ?  2 :
+					frac <= 5  ?  5 :
+								 10
+				);
+
+				return niceFrac * Math.pow(10, exp);
+			}
+
+			const data = [
+				[0, 1, 2, 3, 4, 5],
+				[-5, -2, 1, 7, 9, 13],
+				[-123, 4, 29, 37, 217, 230],
+				[.5, 0.1, -7, -9, -13, 1],
+			];
+
+			let yNiceScale;
+			let yMaxTicks   = 10;
+			const yMinSpace = 30;
+			let yDataMin, yDataMax;
+
+			let width = 1920,
+				height = 600;
+
+			const opts = {
+				width,
+				height,
+				title: "Nice Scale & Ticks (resize me)",
+				scales: {
+					x: {
+						time: false,
+					},
+					y: {
+						range: (u, [dataMin, dataMax]) => {
+							dataMin *= (dataMin < 0 ? 1.02 : dataMin > 0 ? 0.98 : 1);
+							dataMax *= (dataMax < 0 ? 0.98 : dataMax > 0 ? 1.02 : 1);
+
+							yDataMin = dataMin;
+							yDataMax = dataMax;
+
+							// FIX: Check if u.bbox exists (it doesn't during initial render)
+							// Fallback to u.height (total height) minus approximation for margins
+							const plotHeight = u.bbox ? u.bbox.height : (u.height - 50);
+
+							yMaxTicks = Math.floor(plotHeight / devicePixelRatio / yMinSpace);
+							// FIX: Ensure at least 2 ticks to prevent math errors
+							if (yMaxTicks < 2) yMaxTicks = 2;
+
+							yNiceScale = niceScale(dataMin, dataMax, yMaxTicks);
+							return [yNiceScale.min, yNiceScale.max];
+						}
+					},
+				},
+				axes: [
+					{},
+					{
+						incrs: u => {
+							// FIX: Same fallback logic here for safety
+							const plotHeight = u.bbox ? u.bbox.height : (u.height - 50);
+							yMaxTicks = Math.floor(plotHeight / devicePixelRatio / yMinSpace);
+							if (yMaxTicks < 2) yMaxTicks = 2;
+
+							const _yNiceScale = niceScale(yDataMin, yDataMax, yMaxTicks);
+
+							// FIX: Guard against yNiceScale being undefined on first run
+							if (
+								!yNiceScale ||
+								(_yNiceScale.min != yNiceScale.min || _yNiceScale.max != yNiceScale.max)
+							) {
+								console.log('rescale y!');
+								queueMicrotask(() => {
+									// If this fires during init, ensure we don't loop improperly
+									u.setScale('y', yNiceScale);
+								});
+							}
+
+							yNiceScale = _yNiceScale;
+
+							return [yNiceScale.incr];
+						},
+						space: yMinSpace
+					}
+				],
+				series: [
+					{},
+					{ stroke: "#ff6b6b", fill: "rgba(255,107,107,0.1)" },
+					{ stroke: "#3fcf7f", fill: "rgba(63,207,127,0.1)" },
+					{ stroke: "#5b8cff", fill: "rgba(91,140,255,0.1)" },
+				],
+			};
+
+			const ctnr = document.querySelector("#resize");
+			const u = new uPlot(opts, data, ctnr);
+
+			// Resize Logic
+			setTimeout(() => {
+				// Safely get elements, checking if they exist to prevent crash
+				const titleEl = document.querySelector(".u-title");
+				const legendEl = document.querySelector(".u-legend");
+
+				const trHeight = titleEl ? titleEl.getBoundingClientRect().height : 0;
+				const lrHeight = legendEl ? legendEl.getBoundingClientRect().height : 0;
+
+				setInterval(() => {
+					const cr = ctnr.getBoundingClientRect();
+
+					// Calculate new dimensions
+					const newWidth = cr.width;
+					const newHeight = cr.height - trHeight - lrHeight;
+
+					// Only resize if dimensions changed significantly and are positive
+					if( !( newWidth > 0 ) || !( newHeight > 0 ) || ( width == newWidth && height == newHeight ) ) return;
+
+					width = newWidth;
+					height = newHeight;
+					u.setSize({ width, height });
+				}, 200); // Increased interval slightly to reduce jitter
+			}, 500);
+		</script>
+	</body>
+</html>

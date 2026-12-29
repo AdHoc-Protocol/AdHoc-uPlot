@@ -1,0 +1,65 @@
+<!doctype html>
+<html data-theme="dark">
+	<head>
+		<meta charset="utf-8">
+		<title>Themes</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<style>
+			/* the page's own theme; charts derive their colors from the text color they inherit */
+			:root { color-scheme: light; background: #fff; color: #1f2328; }
+			:root[data-theme="dark"] { color-scheme: dark; background: #141619; color: #c7d0d9; }
+
+			@media (prefers-color-scheme: dark) {
+				:root:not([data-theme]) { color-scheme: dark; background: #141619; color: #c7d0d9; }
+			}
+
+			/* optional fine-tuning through the --u-* custom properties, here for one chart only */
+			.custom { --u-grid: rgba(255, 140, 0, 0.25); --u-cursor: darkorange; --u-text: darkorange; }
+
+			body { margin: 16px; font: 14px system-ui, sans-serif; }
+			.uplot { margin-top: 24px; }
+			button { margin-right: 6px; }
+		</style>
+	</head>
+	<body>
+		<div>
+			Theme:
+			<button data-set="">OS</button>
+			<button data-set="light">Light</button>
+			<button data-set="dark">Dark</button>
+		</div>
+
+		<script type="module">
+			import uPlot from '/src/uPlot.ts';
+
+			for (const b of document.querySelectorAll('button[data-set]')) {
+				// changing an attribute on <html> re-themes every chart automatically
+				b.onclick = () => b.dataset.set ? document.documentElement.dataset.theme = b.dataset.set : delete document.documentElement.dataset.theme;
+			}
+
+			const n = 200, now = Math.floor(Date.now() / 1000);
+			const xs = [], a = [], b = [];
+			for (let i = 0; i < n; i++) {
+				xs.push(now - (n - i) * 60);
+				a.push(50 + 30 * Math.sin(i / 15) + 5 * Math.sin(i / 3));
+				b.push(40 + 20 * Math.cos(i / 22));
+			}
+
+			const series = [
+				{},
+				{ label: 'CPU', stroke: '#e5484d', width: 2, points: { show: true, space: 30 } },
+				{ label: 'Memory', stroke: '#3e9bff', fill: 'rgba(62, 155, 255, 0.12)' },
+			];
+
+			new uPlot({ title: 'Default: follows the page', width: 800, height: 300, series }, [xs, a, b], document.body);
+
+			const host = document.createElement('div');
+			host.className = 'custom';
+			document.body.appendChild(host);
+
+			new uPlot({ title: 'Custom --u-* properties', width: 800, height: 300, series }, [xs, a, b], host);
+		</script>
+	</body>
+</html>

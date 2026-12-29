@@ -1,0 +1,841 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>uPlot regression check</title>
+	<style>body { margin: 0; font: 12px system-ui; }</style>
+</head>
+<body>
+<p>Behaviour regressions, driven through the API and synthetic input. bench/run.mjs reads <code>window.__regress</code>.</p>
+<script type="module">
+	import uPlot from '/src/index.ts';
+	import * as builders from '/src/builders.ts';
+	import { setIdxEager } from '/src/minMaxIndex.ts';
+	import { setGpu } from '/src/gpu.ts';
+
+	// cases read the chart's canvas: no lines through WebGPU
+	setGpu(false);
+
+	const tick  = () => new Promise(r => setTimeout(r, 50));
+	const same  = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+	const xs    = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+	const x     = u => [u.scales.x.min, u.scales.x.max];
+	const ring  = () => [new Float64Array(64), new Float64Array(64)];
+	const made  = [];
+
+	// a uPlot.Ring with y columns of the given types: data for the chart, a writer, and the setData call
+	const stream = (types = [Float64Array], cap = 64) => {
+		const r  = new uPlot.Ring(cap);
+		const ys = types.map(type => r.column(type));
+		const data = [r.x, ...ys];
+		return {
+			r, ys, data,
+			push(x, ...v) { ys.forEach((y, i) => y[r.next] = v[i]); r.append(x); },
+			show(u, fit) { u.setData(data, fit === undefined ? { ring: r } : { ring: r, fit }); },
+		};
+	};
+
+	const chart = (opts = {}, data = [xs, xs.slice()], target = document.body) => {
+		const u = new uPlot({ width: 600, height: 300, scales: { x: { time: false } }, series: [{}, { stroke: 'red' }], ...opts }, data, target);
+		made.push(u);
+		return u;
+	};
+
+	// a synthetic pointer / wheel event at (left, 100) css px of the plot
+	const fire = (u, type, left, init = {}) => {
+		const r    = u.over.getBoundingClientRect();
+		const Ctor = type == 'wheel' ? WheelEvent : PointerEvent;
+
+		u.over.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, clientX: r.left + left, clientY: r.top + 100, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, ...init }));
+	};
+
+	// the color at x value `v` and y value (one-series charts: plot height fraction) `f`
+	const rgb = (u, v, f) => {
+		const px = Math.min(u.bbox.left + u.bbox.width - 1, Math.round(u.valToPos(v, 'x', true)));
+		const py = u.series.length == 2 ? u.bbox.top + u.bbox.height * f : u.valToPos(f, 'y', true);
+		return u.ctx.getImageData(px, py, 1, 1).data.slice(0, 3).join();
+	};
+	// whether any pixel within 3 px of (x value, y value) is painted
+	const strip = (u, v, f) => u.ctx.getImageData(Math.round(u.valToPos(v, 'x', true)) - 3, Math.round(u.valToPos(f, 'y', true)), 7, 1).data.some(c => c > 0);
+	const states = (extra = {}) => ({ cursor: { show: false }, series: [{}, { paths: builders.timeline(), points: { show: false }, ...extra }] });
+
+	// the canvases, after the draw
+	const shot  = async u => { await tick(); return u.ctx.canvas.toDataURL(); };
+
+	const cases = {
+		async 'linear: a band of (min, max) pairs a px or two apart has no slits'() {
+			const n = 1000, ix = Array.from({ length: n }, (_, i) => i), iy = ix.map(i => i & 1 ? 1 : -1);
+			const u = chart({ legend: { show: false }, cursor: { show: false }, padding: [0, 0, 0, 0], axes: [{ show: false }, { show: false }],
+				scales: { x: { time: false }, y: { range: [-1.2, 1.2] } }, series: [{}, { stroke: 'red', width: 1.5, points: { show: false } }] }, [ix, iy]);
+			await tick();
+			const { left, top, width, height } = u.bbox;
+			let open = 0;
+			for (const f of [0.1, 0.9]) {
+				const row = u.ctx.getImageData(left + 3, Math.round(top + height * (0.5 + (f - 0.5) * 2 / 2.4)), width - 6, 1).data;
+				for (let i = 3; i < row.length; i += 4) if (row[i] < 200) open++;
+			}
+			return [open, 0];
+		},
+		async 'ring: patched after setData({ ring }), as a chart that reads everything'() {
+			const r = new uPlot.Ring(16384), v = r.column(Float32Array);
+			let t = 0;
+			const push = y => { v[r.next] = y === undefined ? 50 + 40 * Math.sin(t / 300) + t % 7 : y; r.append(t++); };
+			for (let i = 0; i < 16000; i++) push();
+			const opts = { cursor: { show: false }, legend: { show: false } };
+			const a = chart(opts, [r.x, v]), b = chart(opts, [r.x, v]);
+			const got = [];
+			setIdxEager(true);
+			const both = async step => {
+				a.setData([r.x, v], { ring: r });
+				b.setData([r.x, v], { ring: r });
+			b.redraw();
+				if (await shot(a) !== await shot(b) || a.scales.y.max !== b.scales.y.max) got.push(step);
+			};
+			await both('first');
+			push(500); await both('spike appended');
+			for (let i = 0; i < 700; i++) push(); await both('wrapped');
+			r.reserve(20); for (let i = 0; i < 20; i++) { const at = r.at(i); if (at >= 0) { r.x[at] = i - 100; v[at] = 900; } } r.prepend(); await both('prepended');
+			for (let i = 0; i < 5000; i++) push(); await both('many at once');
+			v[r.head + 100 & r.mask] = -300; r.changed(); await both('rewritten');
+			r.clear(); for (let i = 0; i < 100; i++) push(); await both('cleared');
+			setIdxEager(false);
+			return [got, []];
+		},
+		async 'dense bars merge per pixel column: a spike, a gap and both signs stay; each gets every bar'() {
+			const n = 40000, bx = Float64Array.from({ length: n }, (_, i) => i), by = new Float32Array(n).fill(1);
+			by[10000] = 2;
+			by[30001] = -2;
+			by.fill(NaN, 18000, 22000);
+			const make = opts => chart({ axes: [{ show: false }, { show: false }], cursor: { show: false }, legend: { show: false }, scales: { x: { time: false }, y: { range: [-2, 2] } }, series: [{}, { fill: 'red', width: 0, points: { show: false }, paths: builders.bars(opts) }] }, [bx, by]);
+			let count = 0;
+			const a = make(), b = make({ each: () => count++ });
+			await tick();
+			const got = [a, b].map(u => [strip(u, 10000, 1.6), strip(u, 5000, 1.6), strip(u, 30001, -1.6), strip(u, 5000, -0.5), strip(u, 5000, 0.5), strip(u, 20000, 0.5)]);
+			const want = [true, false, true, false, true, false];
+			return [[...got, count], [want, want, n - 4000]];
+		},
+		async 'dense banded bars: a gap value draws no bar'() {
+			const n = 5000, bx = Float64Array.from({length: n}, (_, i) => i);
+			const top = Int16Array.from(bx, i => i >= 2000 && i < 3000 ? -32768 : 100), low = new Int16Array(n).fill(50);
+			const u = chart({ axes: [{ show: false }, { show: false }], cursor: { show: false }, legend: { show: false }, scales: { x: { time: false }, y: { range: [0, 100] } }, bands: [{ series: [1, 2] }], series: [{}, { fill: 'red', width: 0, gapValue: -32768, points: { show: false }, paths: builders.bars() }, { paths: () => undefined, points: { show: false } }] }, [bx, top, low]);
+			await tick();
+			const alpha = (v, f) => u.ctx.getImageData(Math.round(u.valToPos(v, 'x', true)), Math.round(u.bbox.top + u.bbox.height * f), 1, 1).data[3];
+			return [[alpha(1000, 0.25) > 0, alpha(2500, 0.25), alpha(2500, 0.75)], [true, 0, 0]];
+		},
+		async 'dense stacked bars keep the hole between the band edge and the baseline'() {
+			const n = 40000, bx = Float64Array.from({ length: n }, (_, i) => i), top = new Float32Array(n).fill(2), low = new Float32Array(n).fill(1);
+			const u = chart({ axes: [{ show: false }, { show: false }], cursor: { show: false }, legend: { show: false }, scales: { x: { time: false }, y: { range: [0, 2] } }, bands: [{ series: [1, 2] }], series: [{}, { fill: 'red', width: 0, points: { show: false }, paths: builders.bars() }, { paths: () => undefined, points: { show: false } }] }, [bx, top, low]);
+			await tick();
+			return [[strip(u, 20000, 1.5), strip(u, 20000, 0.5)], [true, false]];
+		},
+		async 'a gesture on an empty chart keeps following the data'() {
+			const s = stream(), u = chart({}, ring());
+			s.show(u);
+			await tick();
+			fire(u, 'wheel', 100, { deltaY: -100 });
+			await tick();
+			for (let i = 0; i < 10; i++) s.push(i, i);
+			s.show(u, false);
+			await tick();
+			return [x(u), [0, 9]];
+		},
+		async 'setScale from the ready and setScale hooks applies'() {
+			const u = chart({ hooks: {
+				ready   : [u => u.setScale('x', { min: 1, max: 2 })],
+				setScale: [(u, k) => k == 'x' && u.setScale('y', { min: -50, max: 50 })],
+			} });
+			await tick();
+			return [[...x(u), u.scales.y.min, u.scales.y.max], [1, 2, -50, 50]];
+		},
+		async 'a throwing batch() leaves the chart committing'() {
+			const u = chart();
+			await tick();
+			try { u.batch(() => { throw new Error('app'); }); } catch {}
+			u.setScale('x', { min: 1, max: 2 });
+			await tick();
+			return [x(u), [1, 2]];
+		},
+		async 'ordinal x: a range set before the commit snaps against the new data'() {
+			const u = chart({ scales: { x: { time: false, distr: 'ordinal' } } }, [[], []]);
+			await tick();
+			u.setData([xs.map(v => v * 1000), xs]);
+			u.setScale('x', { min: 2, max: 6 });
+			await tick();
+			return [x(u), [2, 6]];
+		},
+		async 'a hover point stands on its value and follows the cursor'() {
+			const u = chart({ scales: { x: { time: false } } }, [xs, xs]);
+			await tick();
+			const at = i => {
+				u.setCursor({ left: u.valToPos(i, 'x'), top: 10 });
+				const p = u.over.querySelector('.u-cursor-pt').getBoundingClientRect(), o = u.over.getBoundingClientRect();
+				const off = (a, b) => Math.abs(a - b) <= 1;
+				return off(p.left + p.width / 2 - o.left, Math.ceil(u.valToPos(i, 'x'))) && off(p.top + p.height / 2 - o.top, Math.ceil(u.valToPos(i, 'y')));
+			};
+			return [[at(2), at(7), at(2)], [true, true, true]];
+		},
+		async 'ordinal x over a full ring: a dense line follows the data'() {
+			const ring = new uPlot.Ring(2048), y = ring.column(Float64Array);
+			let t = 0;
+			const push = n => { for (let i = 0; i < n; i++, t++) { y[ring.next] = Math.sin(t / 40) + (t % 97 < 4 ? 2 : 0); ring.append(t); } };
+			const make = () => {
+				const u = chart({ width: 400, scales: { x: { time: false, distr: 'ordinal' } }, cursor: { show: false } }, [[], []]);
+				u.setData([ring.x, y], { ring });
+				return u;
+			};
+			push(3000);
+			const u = make();
+			await tick();
+			for (let i = 0; i < 4; i++) {
+				push(50);
+				u.setData([ring.x, y], { ring });
+				await tick();
+				u.batch(() => u.redraw(false));
+			}
+			const fresh = make();
+			await tick();
+			u.batch(() => u.redraw(false));
+			fresh.batch(() => fresh.redraw(false));
+			return [u.ctx.canvas.toDataURL() === fresh.ctx.canvas.toDataURL(), true];
+		},
+		async 'NaN reads as a gap: no legend value, no hover point'() {
+			const y = Float64Array.from(xs);
+			y[5] = NaN;
+			const u = chart({}, [Float64Array.from(xs), y]);
+			await tick();
+			for (const i of [3, 5]) u.setCursor({ left: u.valToPos(i, 'x'), top: 10 });
+			return [[u.root.querySelectorAll('.u-value')[1].textContent, u.over.querySelector('.u-cursor-pt').classList.contains('u-off')], ['', true]];
+		},
+		async 'spanGaps: a NaN left of the view is walked over, like null'() {
+			const y = Float64Array.from(xs);
+			y[2] = NaN;
+			const linear = builders.linear();
+			let got;
+			const u = chart({ series: [{}, { spanGaps: true, paths: (u, si, i0, i1) => { got = [i0, i1]; return linear(u, si, i0, i1); } }] }, [Float64Array.from(xs), y]);
+			await tick();
+			u.setScale('x', { min: 3, max: 7 });
+			await tick();
+			return [got, [1, 8]];
+		},
+		async 'delSeries under a band still draws'() {
+			const u = chart({ series: [{}, {}, {}], bands: [{ series: [1, 2], fill: 'green' }] }, [xs, xs, xs]);
+			await tick();
+			u.delSeries(2);
+			u.setData([xs, xs]);
+			u.batch(() => {});
+			return [true, true];
+		},
+		async 'delSeries of the focused series undims the rest'() {
+			const u = chart({ series: [{}, {}, {}, {}], cursor: { focus: { prox: 30 } } }, [xs, xs, xs, xs]);
+			await tick();
+			u.setSeries(2, { focus: true });
+			u.delSeries(2);
+			return [u.series.map(s => s.alpha), [1, 1, 1]];
+		},
+		async 'addSeries creates its scale'() {
+			const u = chart();
+			await tick();
+			u.addSeries({ scale: 'z' });
+			u.setData([xs, xs, xs]);
+			await tick();
+			return [u.scales.z.min !== undefined, true];
+		},
+		async 'a synced legend toggle skips charts without that series'() {
+			const sync = { key: 'regress', setSeries: true };
+			const a    = chart({ series: [{}, {}, {}], cursor: { sync } }, [xs, xs, xs]);
+			chart({ cursor: { sync } });
+			await tick();
+			let errors  = 0;
+			const count = () => errors++;
+			addEventListener('error', count);
+			a.root.querySelectorAll('.u-legend th')[2].click();
+			removeEventListener('error', count);
+			return [[a.series[2].show, errors], [false, 0]];
+		},
+		async 'toggling a series on a dependent scale repaints'() {
+			const u = chart({ series: [{}, { scale: 'f' }], scales: { x: { time: false }, f: { from: 'y', range: (u, r) => r } } });
+			await tick();
+			let draws = 0;
+			u.hooks.draw = [() => draws++];
+			u.setSeries(1, { show: false });
+			await tick();
+			await tick();
+			return [draws, 1];
+		},
+		async 'a mouse button released without a pointerup ends the drag'() {
+			const u = chart();
+			await tick();
+			fire(u, 'pointerdown', 100);
+			fire(u, 'pointermove', 120);
+			await tick();
+			const released = x(u);
+			fire(u, 'pointermove', 300, { buttons: 0 });
+			await tick();
+			return [x(u), released];
+		},
+		async 'a touch whose release was lost does not turn the next one into a pinch'() {
+			const u     = chart();
+			const touch = { pointerType: 'touch', isPrimary: true };
+			await tick();
+			fire(u, 'pointerdown', 100, touch);
+			fire(u, 'pointerdown', 200, { ...touch, pointerId: 2 });
+			fire(u, 'pointermove', 300, { ...touch, pointerId: 2 });
+			await tick();
+			const [min, max] = x(u);
+			return [+(max - min).toFixed(9), 10];
+		},
+		async 'destroy() runs once, and a deferred init() after it does nothing'() {
+			let init, runs = 0, inits = 0;
+			const u = chart({}, undefined, (self, i) => init = i);
+			u.hooks.destroy = [() => runs++];
+			u.hooks.init    = [() => inits++];
+			u.destroy();
+			u.destroy();
+			init();
+			return [[runs, inits], [1, 0]];
+		},
+		async 'a chart without a cursor has syncRect()'() {
+			return [typeof chart({ cursor: { show: false } }).syncRect, 'function'];
+		},
+		async 'a rejected x range leaves the follow mode'() {
+			const u = chart();
+			await tick();
+			u.setScale('x', { min: NaN, max: 5 });
+			u.setData([[...xs, 11], [...xs, 11]], { fit: false });
+			await tick();
+			return [x(u), [0, 11]];
+		},
+		async 'scatter: data after a range set on an empty chart ranges y'() {
+		const xy = { x: new Float64Array(0), y: new Float64Array(0) };
+		const u  = chart({ series: [{}, { xy }] }, []);
+		await tick();
+		u.setScale('x', { min: 0, max: 10 });
+		await tick();
+		Object.assign(u.series[1].xy, { x: Float64Array.of(1, 2), y: Float64Array.of(5, 6) });
+		u.setData(u.data, { fit: false });
+		await tick();
+		return [u.scales.y.min !== undefined, true];
+	},
+	async 'scatter: ranges both scales from the columns; hover takes the marker under the cursor'() {
+		const xy = { x: Float32Array.of(5, 0, 10, 5.1), y: Float32Array.of(5, 10, 0, NaN), size: Float32Array.of(30, 5, 5, 5) };
+		const u  = chart({ scales: { x: { time: false, range: (u, r) => r }, y: { range: (u, r) => r } }, series: [{}, { stroke: 'red', fill: 'red', xy }] }, []);
+		await tick();
+		await tick();
+		const ranges = [x(u), [u.scales.y.min, u.scales.y.max]];
+		u.setCursor({ left: u.valToPos(5, 'x') + 8, top: u.valToPos(5, 'y') });
+		const on  = u.cursor.idxs[1];
+		u.setCursor({ left: u.valToPos(2, 'x'), top: u.valToPos(2, 'y') });
+		const off = u.cursor.idxs[1];
+		u.series[1].xy.x = Float32Array.of(20, 0, 10, 5);
+		u.setData(u.data);
+		await tick();
+		return [[ranges, on, off, x(u), strip(u, 10, 0)], [[[0, 10], [0, 10]], 0, undefined, [0, 20], true]];
+	},
+	async 'history view: rows outside it cost no repaint; rows in it, or a gap at its edge, do'() {
+			let draws = 0;
+			const ring = new uPlot.Ring(64), y = ring.column(Float32Array);
+			const push = v => { y[ring.next] = v; ring.append(ring.appended + 1); };
+			for (let i = 1; i <= 40; i++) push(i % 7);
+			const u = chart({hooks: {draw: [() => draws++]}, series: [{}, {stroke: 'red'}]}, [ring.x, y]);
+			const feed = async v => { push(v); u.setData([ring.x, y], {ring, fit: false}); await wait(60); };
+			u.setData([ring.x, y], {ring});
+			await wait(60);
+			u.setScale('x', {min: 10, max: 20});
+			await wait(60);
+			const from = draws, seen = () => [u.follow, u.data[0][u.head + u.series[0].idxs[0] & u.mask], u.data[0][u.head + u.series[0].idxs[1] & u.mask]];
+			await feed(1);
+			await feed(2);
+			const appended = [draws - from, ...seen()];
+			// 28 more: the ring wraps and evicts, the window and its neighbours stay
+			for (let i = 0; i < 28; i++) await feed(3);
+			const evicted = [draws - from, ...seen(), u.head > 0];
+			// the window's own rows are evicted: it draws again
+			for (let i = 0; i < 12; i++) await feed(4);
+			return [[appended, evicted, draws > from], [[0, 'none', 10, 20], [0, 'none', 10, 20, true], true]];
+		},
+		async 'layers: a formatter that throws leaves the window as it was'() {
+			let fail = false;
+			const u = live({smooth: 60}, {axes: [{values: (u, s) => { if (fail && u.scales.x.max > u.data[0][u.head + u.count - 1 & u.mask] - 1e-9) throw new Error('boom'); return s.map(String); }}, {}]});
+			await u.feed(12);
+			const before = [u.bbox.width, u.scales.x.max];
+			fail = true;
+			const caught = [];
+			const onError = e => { caught.push(e.message); e.preventDefault(); };
+			addEventListener('error', onError);
+			try { u.batch(() => u.redraw(false)); } catch (e) { caught.push(e.message); }
+			removeEventListener('error', onError);
+			fail = false;
+			return [[caught.length > 0, u.bbox.width == before[0], u.scales.x.max == before[1]], [true, true, true]];
+		},
+		async 'redraw() after writing in place refreshes the legend under an unmoved cursor'() {
+			const y = Float64Array.from(xs);
+			const u = chart({}, [Float64Array.from(xs), y]);
+			await tick();
+			u.setScale('y', { min: 0, max: 20 });
+			await tick();
+			u.setCursor({ left: u.valToPos(3, 'x'), top: 10 });
+			y[3] = 7;
+			u.redraw();
+			await tick();
+			return [u.root.querySelectorAll('.u-value')[1].textContent, '7'];
+		},
+		async 'ordinal ring: a tick past the data has no label'() {
+			const data = ring();
+			data[0].fill(12345);
+			const s = stream();
+			s.r.x.fill(12345);
+			const u = chart({ scales: { x: { time: false, distr: 'ordinal' } } }, data);
+			s.show(u);
+			s.push(1, 1);
+			s.show(u, false);
+			await tick();
+			return [u.axes[0]._values, ['1', '']];
+		},
+		async 'style callbacks run when their inputs change, not on every draw'() {
+			let runs = 0, alongX = false;
+			const u = chart({ scales: { x: { time: false }, y: { range: [0, 10] } }, series: [{}, { stroke: u => { runs++; if (alongX) u.valToPos(1, 'x'); return 'red'; } }], legend: { show: false } });
+			await tick();
+			const draw = async act => { const n = runs; act(); await tick(); return runs - n; };
+			const x    = (min, max) => u.setScale('x', { min, max });
+			const got  = [await draw(() => x(1, 9)), await draw(() => u.setScale('y', { min: 0, max: 20 })), await draw(() => u.redraw(false))];
+			alongX = true;
+			u.redraw(false);
+			await tick();
+			got.push(await draw(() => x(2, 8)));
+			return [got, [0, 1, 1, 1]];
+		},
+		async 'a table legend has the columns of legend.columns, filled by series.values'() {
+			let cells;
+			const u = chart({ legend: { columns: ['at', 'twice'] }, series: [{}, { stroke: 'red', values: (u, si, i, out) => { cells = out; if (i !== undefined) out[1] = 2 * u.data[si][i]; } }] });
+			await tick();
+			const shown = () => [...u.root.querySelectorAll('th.u-label, th .u-label, .u-value')].map(e => e.textContent);
+			u.setCursor({ left: u.valToPos(3, 'x'), top: 10 });
+			const first = cells;
+			const got   = [shown()];
+			u.setCursor({ left: u.valToPos(4, 'x'), top: 10 });
+			got.push(shown().slice(-2), cells === first && u.legend.values[1] === first);
+			return [got, [['at', 'twice', 'Value', '--', '6'], ['--', '8'], true]];
+		},
+		async 'axis labels refilled into one array are redrawn where they changed'() {
+			let unit = 'a';
+			const u = chart({ axes: [{}, { values: (u, splits, ai, space, incr, out) => { splits.forEach((v, i) => out[i] = v + unit); out.length = splits.length; return out; } }] });
+			await tick();
+			const kept = u.axes[1]._values;
+			unit = 'b';
+			u.redraw();
+			await tick();
+			return [[u.axes[1]._values === kept, u.axes[1]._lines.every(l => l[0].endsWith('b'))], [true, true]];
+		},
+		async 'a target in another window: elements of that document are elements'() {
+			const frame = document.body.appendChild(document.createElement('iframe'));
+			const doc   = frame.contentDocument;
+			const label = doc.createElement('b');
+			label.textContent = 'own';
+			const u     = chart({ series: [{}, { stroke: 'red', label }] }, undefined, doc.body);
+			await tick();
+			const got = [u.root.ownerDocument === doc, u.root.querySelector('b') === label];
+			frame.remove();
+			return [got, [true, true]];
+		},
+		async 'a range around 1e-20 is accepted and gets labelled ticks'() {
+			const ys = xs.map(v => 1e-20 + v * 2e-21);
+			const u  = chart({}, [xs.map(v => 1e-20 + v * 2e-21), ys]);
+			await tick();
+			u.setScale('x', { min: 1.5e-20, max: 2.5e-20 });
+			await tick();
+			const labels = u.axes[1]._values.filter(v => v !== '');
+			return [[...x(u), labels.length > 2, new Set(labels).size == labels.length, labels.some(v => v == '0')], [1.5e-20, 2.5e-20, true, true, false]];
+		},
+		async 'a restored canvas context is repainted with its styles'() {
+			const u = chart({ series: [{}, { stroke: 'red', fill: 'rgba(0,0,255,0.2)', width: 3, dash: [8, 4] }] });
+			await tick();
+			await tick();
+			const before = u.ctx.canvas.toDataURL();
+			u.ctx.reset();
+			u.ctx.canvas.dispatchEvent(new Event('contextrestored'));
+			await tick();
+			return [u.ctx.canvas.toDataURL() == before, true];
+		},
+		async 'a sample between gaps shows when points are off'() {
+			const n = 600, x = Array.from({ length: n }, (_, i) => i);
+			const y = x.map(i => i == 300 ? 8 : i > 280 && i < 320 ? null : 2);
+			const u = chart({ scales: { x: { time: false }, y: { range: [0, 10] } } }, [x, y]);
+			await tick();
+			await tick();
+			const px = Math.round(u.valToPos(300, 'x', true)), py = Math.round(u.valToPos(8, 'y', true));
+			const d  = u.ctx.getImageData(px - 4, py - 4, 9, 9).data;
+			let red = 0;
+			for (let i = 0; i < d.length; i += 4) if (d[i] > 180 && d[i + 1] < 90 && d[i + 3] > 100) red++;
+			return [red > 0, true];
+		},
+		async 'timeline: a short state survives more samples than pixels, a null stretch is a hole'() {
+			const n = 100000, x = Float64Array.from({ length: n }, (_, i) => i);
+			const y = x.map(i => i == 30000 ? 0 : i > 60000 && i < 70000 ? NaN : 1);
+			const u = chart(states(), [x, y]);
+			await tick();
+			await tick();
+			return [[30000, 45000, 65000, 99999].map(i => rgb(u, i, .5)), ['229,66,69', '74,182,80', '0,0,0', '74,182,80']];
+		},
+		async 'timeline: the index draws what a scan draws, on a wrapped ring'() {
+		const cap = 1 << 17, s = stream([Float64Array], cap);
+		for (let i = -5000; i < cap - 1; i++) s.push(i, i % 9001 < 40 ? NaN : (i * 7919 % 100003 < 3 ? 0 : (i / 3000 | 0) % 3));
+		const shot = async eager => {
+			setIdxEager(eager);
+			const u = chart(states(), ring());
+			s.show(u);
+			await tick();
+			u.redraw();
+			await tick();
+			const url = u.ctx.canvas.toDataURL();
+			setIdxEager(false);
+			return url;
+		};
+		return [await shot(true) == await shot(false), true];
+	},
+	async 'heatmap: lanes colored by value, ring and vertical'() {
+		const s = stream([Float64Array, Float64Array]);
+		for (let i = -20; i < 63; i++) s.push(i, i < 32 ? 0 : 100, 100);
+		const opts = extra => ({ pxAlign: 1, scales: { x: { time: false, ...extra } }, cursor: { show: false }, axes: [{ show: false }, { show: false }], series: [{},
+			{ paths: builders.heatmap({ range: [0, 100], colors: ['#000080', '#800000'] }), points: { show: false } },
+			{ paths: () => undefined, points: { show: false } }] });
+		const h = chart(opts(), [[], [], []]);
+		s.show(h);
+		const v = chart(opts({ ori: 'vertical', dir: 1 }), [[], [], []]);
+		s.show(v);
+		await tick();
+		await tick();
+		const at = (u, fx, fy) => u.ctx.getImageData(u.bbox.left + u.bbox.width * fx, u.bbox.top + u.bbox.height * fy, 1, 1).data.slice(0, 3).join();
+		return [[at(h, .25, .25), at(h, .75, .25), at(h, .25, .75), at(v, .25, .75), at(v, .25, .25), at(v, .75, .75)], ['0,0,128', '128,0,0', '128,0,0', '0,0,128', '128,0,0', '128,0,0']];
+	},
+	async 'candles: up and down bodies; merged buckets keep the extremes'() {
+			const series = [{}, { paths: () => undefined }, { paths: () => undefined }, { paths: () => undefined }, { paths: builders.candles({ up: '#00ff00', down: '#ff0000' }) }]
+				.map((s, i) => i ? { ...s, points: { show: false } } : s);
+			const opts = { scales: { x: { time: false }, y: { range: [0, 100] } }, cursor: { show: false }, series };
+			const few  = chart(opts, [[0, 1, 2], [20, 80, 50], [90, 90, 90], [10, 10, 10], [80, 20, 50]]);
+			const n = 30000, x = Array.from({ length: n }, (_, i) => i);
+			const many = chart(opts, [x, x.map(() => 40), x.map(i => i == 15000 ? 95 : 60), x.map(() => 30), x.map(() => 50)]);
+			await tick();
+			await tick();
+			return [[rgb(few, 1, 40), strip(many, 15000, 45), strip(many, 15000, 90), strip(many, 7000, 90)], ['255,0,0', true, true, false]];
+		},
+		async 'gapValue: a ring column\'s gap has no legend value, hover point, y range or painted segment'() {
+			const s = stream([Uint8Array], 16);
+			const u = chart({ series: [{}, { stroke: 'red', gapValue: 255 }], scales: { x: { time: false }, y: { range: (u, r) => r } } }, [[], []]);
+			for (let i = 0; i <= 10; i++) s.push(i, i == 5 ? 255 : 10 + i);
+			s.show(u);
+			await tick();
+			u.setCursor({ left: u.valToPos(5, 'x'), top: 10 });
+			return [
+				[u.data[1][5], u.scales.y.max, u.root.querySelectorAll('.u-value')[1].textContent, u.over.querySelector('.u-cursor-pt').classList.contains('u-off'), u.series[1]._paths.gaps.length],
+				[255, 20, '', true, 1],
+			];
+		},
+		async 'gapValue: a Uint8 column paints like Float64 with NaN, every path kind, sparse and dense'() {
+			const bad = [];
+			for (const len of [200, 1 << 16]) {
+				const t     = Float64Array.from({ length: len }, (_, i) => i);
+				const bytes = Uint8Array.from({ length: len }, (_, i) => i % (len >> 3) < len >> 6 || i == len - 1 ? 255 : (i * 7919 % 101) + 40 * (i % 500 > 250));
+				const nans  = Float64Array.from(bytes, v => v == 255 ? NaN : v);
+				for (const kind of ['linear', 'stepped', 'spline', 'bars', 'points']) {
+					if (len > 200 && (kind == 'bars' || kind == 'points')) continue;
+					const shot = async (ys, gapValue) => {
+						const paths  = kind == 'points' ? () => undefined : builders[kind]();
+						const points = { show: kind == 'points' };
+						const u      = chart({ pxRatio: 1, legend: { show: false }, series: [{}, { stroke: 'red', fill: 'pink', paths, points, gapValue }] }, [t, ys]);
+						await tick();
+						u.batch(() => {});
+						const png = u.ctx.canvas.toDataURL();
+						u.destroy();
+						return png;
+					};
+					if (await shot(bytes, 255) != await shot(nans)) bad.push(`${ kind } ${ len }`);
+				}
+			}
+			return [bad, []];
+		},
+		async 'gapValue: timeline holes, candles skip, a lone sample is marked'() {
+			const x = [0, 1, 2, 3], y = Uint8Array.of(1, 255, 1, 1);
+			const t = chart(states({ gapValue: 255 }), [x, y]);
+			await tick();
+			await tick();
+			return [[rgb(t, 1.5, .5), rgb(t, 2.5, .5)], ['0,0,0', '74,182,80']];
+		},
+		async 'maxGap breaks line, stepped and spline paths, spanGaps or not'() {
+			const t = [0, 1, 2, 30, 31, 32];
+			const got = [];
+			for (const paths of [builders.linear(), builders.stepped(), builders.spline()]) {
+				const u = chart({ series: [{}, { stroke: 'red', maxGap: 5, spanGaps: true, paths }] }, [t, t]);
+				await tick();
+				const gaps = u.series[1]._paths.gaps;
+				got.push(gaps.length == 1 && Math.abs(gaps[0][0] - u.valToPos(2, 'x', true)) < 2 && Math.abs(gaps[0][1] - u.valToPos(30, 'x', true)) < 2);
+			}
+			return [got, [true, true, true]];
+		},
+		async 'span: the window follows the newest point, clamped while filling'() {
+			const s = stream(), u = chart({ scales: { x: { time: false, span: 10 } } }, ring());
+			s.show(u);
+			const seen = [];
+			for (let i = 0; i <= 30; i++) {
+				s.push(i, i);
+				s.show(u, false);
+				if (i != 4 && i != 30) continue;
+				await tick();
+				seen.push(x(u), u.follow);
+			}
+			return [seen, [[0, 4], 'auto', [20, 30], 'auto']];
+		},
+		async 'span: a gesture leaves the window, a double-click returns'() {
+			const seen = [];
+			const u    = chart({ scales: { x: { time: false, span: 10 } }, hooks: { setScale: [(u, k) => k == 'x' && seen.push(u.follow)] } }, ring());
+			const s    = stream();
+			s.show(u);
+			for (let i = 0; i <= 30; i++) s.push(i, i);
+			s.show(u, false);
+			await tick();
+			seen.length = 0;
+			fire(u, 'wheel', 590, { deltaY: -500 });
+			await tick();
+			const zoomed = [u.follow, seen.at(-1)];
+			fire(u, 'pointerdown', 100);
+			fire(u, 'pointermove', 500);
+			await tick();
+			fire(u, 'pointerup', 500);
+			const panned = [u.follow, x(u)];
+			s.push(31, 31);
+			s.show(u, false);
+			await tick();
+			const stayed = same(x(u), panned[1]);
+			u.over.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+			await tick();
+			return [[zoomed, panned[0], stayed, u.follow, x(u)], [['tail', 'tail'], 'none', true, 'auto', [21, 31]]];
+		},
+		async 'hold: false: a gesture leaves y to the data'() {
+			const s = stream(), u = chart({ scales: { x: { time: false, span: 10 }, y: { hold: false, range: (u, [, b]) => [0, b] } } }, ring());
+			s.show(u);
+			for (let i = 0; i <= 30; i++) s.push(i, i);
+			s.show(u, false);
+			await tick();
+			fire(u, 'pointerdown', 100);
+			fire(u, 'pointermove', 300, { clientY: u.over.getBoundingClientRect().top + 220 });
+			await tick();
+			fire(u, 'pointerup', 300);
+			await tick();
+			return [[u.follow, u.scales.y.max == Math.floor(u.scales.x.max) || u.scales.y.max == Math.ceil(u.scales.x.max), u.scales.y.min], ['none', true, 0]];
+		},
+		async 'span: a pan back to the live edge rejoins the window'() {
+			const s = stream(), u = chart({ scales: { x: { time: false, span: 10 } } }, ring());
+			s.show(u);
+			for (let i = 0; i <= 30; i++) s.push(i, i);
+			s.show(u, false);
+			await tick();
+			u.setScale('x', { min: 5, max: 15 });
+			const back = u.follow;
+			u.setScale('x', { min: 20, max: 30 });
+			return [[back, u.follow], ['none', 'auto']];
+		},
+	};
+
+	// a live window of 3 s fed every `ms` with simulated time (not the wall clock), 1 x unit = 1 s
+	const wait = ms => new Promise(r => setTimeout(r, ms));
+	const live = (x = {}, opts = {}) => {
+		const u = chart({ scales: { x: { span: 3, ...x } }, ...opts }, ring());
+		const s = stream();
+		s.show(u);
+		let n = 0;
+		u.newest = () => 1000 + (n - 1) / 10;
+		const push = () => { s.push(1000 + n / 10, n % 7); s.show(u, false); n++; };
+		u.feed = async (samples, ms = 100) => { for (let i = 0; i < samples; i++) { push(); await wait(ms); } };
+		return u;
+	};
+	// x.max of every frame while `during` runs
+	const frames = async (u, during) => {
+		const seen = [];
+		let on = true;
+		const step = () => { seen.push(u.scales.x.max); on && requestAnimationFrame(step); };
+		requestAnimationFrame(step);
+		await during();
+		on = false;
+		return seen;
+	};
+	const ascending = a => a.every((v, i) => i == 0 || v >= a[i - 1]);
+
+	Object.assign(cases, {
+		async 'live window: static data with a span does not move'() {
+			const s = stream();
+			for (let i = 0; i < 40; i++) s.push(1000 + i / 10, i % 7);
+			const u = chart({ scales: { x: { span: 3 } } }, ring());
+			s.show(u);
+			await tick();
+			await tick();
+			let draws = 0;
+			u.hooks.draw = [() => draws++];
+			const before = x(u);
+			await wait(400);
+			return [[x(u), draws], [before, 0]];
+		},
+		async 'live window: moves between samples, forward only, behind the newest point'() {
+			const u = live({ smooth: 60 });
+			await u.feed(8);
+			const seen = await frames(u, () => u.feed(12));
+			const lag  = u.newest() - u.scales.x.max;
+			const got  = [new Set(seen).size > 30, ascending(seen), lag > -1e-9 && lag < 0.3, +(u.scales.x.max - u.scales.x.min).toFixed(6), u.follow];
+			return [got, [true, true, true, +(Math.min(3, u.scales.x.max - 1000)).toFixed(6), 'auto']];
+		},
+		async 'live window: the edge ends on the newest point and stops with the data'() {
+			const u = live();
+			await u.feed(10);
+			await wait(600);
+			let draws = 0;
+			u.hooks.draw = [() => draws++];
+			const at = u.scales.x.max;
+			await wait(300);
+			return [[at == u.newest(), u.scales.x.max == at, draws], [true, true, 0]];
+		},
+		async 'live window: smooth limits the redraws a second, 30 by default, also when changed later'() {
+			const u = live();
+			const moves = async () => new Set(await frames(u, () => u.feed(6, 200))).size;
+			await u.feed(5, 200);
+			const byDefault = await moves();
+			u.scales.x.smooth = 10;
+			const slow = await moves();
+			return [[byDefault >= 24 && byDefault <= 44, slow >= 8 && slow <= 14], [true, true]];
+		},
+		async 'live window: moving layers while gliding; hooks, layer: false and a drag draw plainly'() {
+			const shown = u => [...u.root.querySelectorAll('.u-slide')].filter(e => e.style.display != 'none').length;
+			const u = live(), h = live({}, { hooks: { draw: [() => {}] } }), off = live({ layer: false });
+			await Promise.all([u.feed(12), h.feed(12), off.feed(12)]);
+			const gliding = [shown(u), shown(h), shown(off)];
+			fire(u, 'pointerdown', 100);
+			fire(u, 'pointermove', 500);
+			await wait(100);
+			const dragged = shown(u);
+			const kept    = [...u.root.querySelectorAll('.u-slide canvas')].map(c => c.width + c.height);
+			fire(u, 'pointerup', 500);
+			return [[gliding, dragged, kept], [[2, 0, 0], 0, [0, 0]]];
+		},
+		async 'sync: a follower out of view applies the pointer when it comes into view'() {
+			const sync = { key: 'regress-view' };
+			const box  = document.body.appendChild(document.createElement('div'));
+			let moves = 0;
+			const a = chart({ cursor: { sync } });
+			const b = chart({ cursor: { sync }, hooks: { setCursor: [() => moves++] } }, [xs, xs.slice()], box);
+			await wait(100);
+			box.style.display = 'none';
+			await wait(100);
+			const seen = moves;
+			a.setCursor({ left: 100, top: 50 }, true, true);
+			const hidden = [moves - seen, b.cursor.left];
+			box.style.display = '';
+			// the observer reports when the browser gets to it, at times later than any fixed wait
+			for (let i = 0; i < 100 && b.cursor.left < 0; i++) await wait(20);
+			const shown = [b.cursor.left, b.cursor.idx === a.cursor.idx, b.legend.idx === a.cursor.idx];
+			box.remove();
+			return [[hidden, shown], [[0, -10], [100, true, true]]];
+		},
+		async 'far out of view the canvas is released; batch() draws it whole; coming near restores it'() {
+			const box  = document.body.appendChild(document.createElement('div'));
+			const data = [xs, xs.slice()];
+			const u    = chart({}, data, box);
+			const near = chart({}, data, box);
+			const off  = chart({}, data, undefined);
+			const taken = chart({}, data, box);
+			document.body.appendChild(taken.ctx.canvas);
+			await wait(100);
+			const full = u.ctx.canvas.toDataURL();
+			const size = c => c.ctx.canvas.width > 0;
+			box.style.cssText = 'position: absolute; top: ' + (innerHeight + 500) + 'px';
+			await wait(100);
+			const within = size(near);
+			box.style.top = innerHeight + 3000 + 'px';
+			await wait(100);
+			const far = [size(u), size(off), size(taken)];
+			u.batch(() => {});
+			const batched = u.ctx.canvas.toDataURL() == full;
+			box.style.top = '0';
+			await wait(100);
+			const back = [u.ctx.canvas.toDataURL() == full, near.ctx.canvas.toDataURL() == full];
+			taken.ctx.canvas.remove();
+			box.remove();
+			return [[within, far, batched, back], [true, [false, true, true], true, [true, true]]];
+		},
+		async 'live window: smooth: false jumps with each sample, snapped to px'() {
+			const u = live({ smooth: false });
+			await u.feed(8);
+			const seen = await frames(u, () => u.feed(4));
+			return [[new Set(seen).size <= 5, u.scales.x.max == u.newest(), u.series[1].pxAlign], [true, true, 1]];
+		},
+		async 'live window: no px snapping of what moves unless pxAlign is set'() {
+			const a = live(), b = live({}, { pxAlign: 1 }), c = chart();
+			return [[a.series[1].pxAlign, b.series[1].pxAlign, c.series[1].pxAlign], [0, 1, 1]];
+		},
+		async 'live window: a wheel zoom at the live edge keeps following and gliding'() {
+			const u = live({ smooth: 60 });
+			await u.feed(40, 100);
+			fire(u, 'wheel', 599, { deltaY: -300 });
+			const fed = u.feed(10);
+			await wait(150);
+			const after = u.follow;
+			const seen  = await frames(u, () => fed);
+			return [[after, u.follow, new Set(seen).size > 20, ascending(seen)], ['tail', 'tail', true, true]];
+		},
+		async 'live window: a drag holds x; a double-click returns to it'() {
+			const u = live({ smooth: 60 });
+			await u.feed(40);
+			fire(u, 'pointerdown', 100);
+			fire(u, 'pointermove', 500);
+			await tick();
+			const held = x(u);
+			await u.feed(3);
+			fire(u, 'pointerup', 500);
+			await u.feed(3);
+			const stayed = [u.follow, same(x(u), held)];
+			u.over.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+			const seen = await frames(u, () => u.feed(6));
+			return [[stayed, u.follow, new Set(seen).size > 10], [['none', true], 'auto', true]];
+		},
+		async 'live window: an x range the app sets stays until the next sample'() {
+			const u = live();
+			await u.feed(40);
+			u.setScale('x', { min: u.newest() - 3.05, max: u.newest() - 0.05 });
+			await tick();
+			const set = x(u);
+			await wait(200);
+			const kept = same(x(u), set);
+			await u.feed(6);
+			return [[kept, u.scales.x.max > set[1], u.follow], [true, true, 'auto']];
+		},
+		async 'live window: a ring shorter than the span keeps its width'() {
+			const u = chart({ scales: { x: { span: 100 } } }, ring());
+			const s = stream();
+			for (let i = 0; i < 64; i++) s.push(i, i);
+			s.show(u);
+			let n = 64;
+			const widths = [];
+			for (let i = 0; i < 12; i++) {
+				s.push(n, n % 9);
+				s.show(u, false);
+				n++;
+				await wait(50);
+				if (i > 4) widths.push(u.scales.x.max - u.scales.x.min);
+			}
+			return [Math.max(...widths) - Math.min(...widths) < 1, true];
+		},
+	});
+
+	const failures = [];
+
+	for (const [name, run] of Object.entries(cases)) {
+		try {
+			const [got, want] = await run();
+			if (!same(got, want)) failures.push(`${ name }: got ${ JSON.stringify(got) }, want ${ JSON.stringify(want) }`);
+		} catch (e) {
+			failures.push(`${ name }: ${ e.message }`);
+		}
+
+		while (made.length) made.pop().destroy();
+	}
+
+	window.__regress = { done: true, count: Object.keys(cases).length, failures };
+</script>
+</body>
+</html>

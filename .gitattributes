@@ -1,0 +1,4 @@
+# sources stay LF in the working tree on every platform
+* text=auto eol=lf
+*.png binary
+*.woff2 binary

@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+	<title>uPlot to image PoC</title>
+
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<link rel="stylesheet" href="dark.css">
+
+	<style>
+		body > * {
+			background: #3a2430;
+			margin: 10px;
+		}
+	</style>
+</head>
+<body>
+
+<script type="module">
+	import uPlot from '/src/uPlot.ts';
+
+	const opts = {
+		title: "test chart",
+		// the picture is copied from u.ctx.canvas: lines drawn through WebGPU would not be in it
+		gpu: false,
+		width: 400,
+		height: 200,
+		scales: {
+			x: {
+				time: false
+			}
+		},
+		series: [
+			{},
+			{
+				stroke: "#5b8cff"
+			}
+		],
+	};
+
+	const data = [
+		[1,2,3],
+		[4,5,6],
+	];
+
+	const u = new uPlot(opts, data, document.body);
+
+	queueMicrotask(() => {
+		const pxRatio = devicePixelRatio;
+
+		const rect = u.root.getBoundingClientRect();
+		// rect of uPlot's canvas to get y shift due to title above it (if any)
+		const rect2 = u.ctx.canvas.getBoundingClientRect();
+
+		const htmlContent = u.root.outerHTML;
+
+		const uPlotCssRules = document.styleSheets[0].cssRules;
+		let cssContent = "";
+		for (const { cssText } of uPlotCssRules)
+			cssContent += `${cssText} `;
+
+		const width = Math.ceil(rect.width * pxRatio);
+		const height = Math.ceil(rect.height * pxRatio);
+
+		const viewBox = `0 0 ${Math.ceil(rect.width)} ${Math.ceil(rect.height)}`;
+
+		const svgText = `
+			<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox}">
+				<style>
+					body { margin: 0; padding: 0; color: ${getComputedStyle(u.root).color}; }
+					${cssContent}
+				</style>
+				<foreignObject width="100%" height="100%">
+					<body xmlns="http://www.w3.org/1999/xhtml">${htmlContent}</body>
+				</foreignObject>
+			</svg>
+		`;
+
+		const can = document.createElement('canvas');
+		const ctx = can.getContext('2d');
+		can.width = width;
+		can.height = height;
+		can.style.width = Math.ceil(rect.width) + "px";
+		can.style.height = Math.ceil(rect.height) + "px";
+		document.body.appendChild(can);
+
+		const DOMURL = window.URL || window.webkitURL;
+
+		const img = new Image();
+		const blob = new Blob([svgText], {type: 'image/svg+xml;charset=utf-8'});
+		const url = DOMURL.createObjectURL(blob);
+
+		ctx.drawImage(u.ctx.canvas, 0, (rect2.top - rect.top) * pxRatio);
+
+		img.onload = () => {
+			ctx.drawImage(img, 0, 0);
+			DOMURL.revokeObjectURL(url);
+		};
+
+		img.src = url;
+	});
+</script>
+
+</body>
+</html>

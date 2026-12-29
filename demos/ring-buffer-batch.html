@@ -1,0 +1,151 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Ring Buffer - high-rate batched ingestion</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<link rel="stylesheet" href="dark.css">
+	<style>
+		body { font-family: system-ui, sans-serif; padding: 20px; max-width: 1700px; }
+		p, li { color: #aab2c0; max-width: 880px; }
+		code { background: #1e222b; padding: 1px 5px; border-radius: 3px; }
+		.row { display: flex; gap: 12px; align-items: center; margin: 10px 0; flex-wrap: wrap; }
+		.stats { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: #aab2c0; }
+		.stats b { color: #7ab8f5; }
+		button { padding: 6px 14px; }
+		input[type=range] { width: 220px; }
+	</style>
+</head>
+<body>
+	<h1>Ring Buffer - high-rate batched ingestion (10 kHz)</h1>
+
+	<p>
+		Real sensors don't deliver one point per render frame - they deliver <b>chunks</b>: a
+		hundred samples every 10 ms, a thousand every 100 ms, etc. The ring buffer absorbs these
+		bursts gracefully because each row is written into its slot once and the cost is
+		linear in the chunk size, not the buffer size.
+	</p>
+	<p>
+		This demo simulates a 10 kHz sensor (10,000 samples / sec) feeding a 32,768-point window.
+		Adjust the slider to crank the rate up to 100 kHz and watch the chart stay smooth - the
+		work per redraw is bounded by the chunk, not the window.
+	</p>
+
+	<div class="row">
+		<label>Sample rate:</label>
+		<input id="rate" type="range" min="1000" max="100000" step="1000" value="10000">
+		<span class="stats"><b id="rate-val">10,000</b> samples / sec</span>
+	</div>
+
+	<div class="row stats">
+		<span>Window: <b>32,768</b> points</span> &nbsp;|&nbsp;
+		<span>Push batches: <b id="batches">0</b></span> &nbsp;|&nbsp;
+		<span>Total samples: <b id="total">0</b></span> &nbsp;|&nbsp;
+		<span>Avg cost / batch (push + redraw): <b id="push-ms">-</b></span>
+	</div>
+
+	<div id="chart"></div>
+
+	<h2>Pattern</h2>
+	<p>
+		Each tick, we collect a chunk of samples (synthetic here - in real life a WebSocket frame
+		or a sensor callback), write them into a <code>uPlot.Ring</code> and hand it to the chart once:
+	</p>
+	<pre style="background:#1e222b; padding:10px; border-radius:4px; max-width:880px; overflow-x:auto;"><code>for (const sample of chunk) {
+    values[ring.next] = sample.v;
+    ring.append(sample.t);
+}
+u.setData(data, { ring, fit: false });   // only the new rows are read</code></pre>
+	<p>
+		That's it. No array shift, no GC pressure - the underlying typed arrays are reused for the
+		lifetime of the page.
+	</p>
+
+	<script type="module">
+		import uPlot from '/src/uPlot.ts';
+
+		const CAPACITY = 32768;
+		const ring = new uPlot.Ring(CAPACITY);
+		const ys   = ring.column(Float32Array);
+		const data = [ring.x, ys];
+
+		const chartEl = document.getElementById('chart');
+		const rateEl  = document.getElementById('rate');
+		const elRate  = document.getElementById('rate-val');
+		const elBatch = document.getElementById('batches');
+		const elTotal = document.getElementById('total');
+		const elPush  = document.getElementById('push-ms');
+
+		const u = new uPlot({
+			title: '10 kHz sensor → 32,768-slot ring buffer',
+			width:  Math.min(1640, window.innerWidth - 60),
+			height: 380,
+			ms: 1,
+			scales: { x: { time: false } },
+			series: [
+				{},
+				{ label: 'sensor', stroke: '#3366cc', width: 1 },
+			],
+			axes: [
+				{ values: (u, v) => v.map(t => (t / 1000).toFixed(2) + 's') },
+				{ values: (u, v) => v.map(x => x.toFixed(2)) },
+			],
+		}, undefined, chartEl);
+
+		u.setData(data, { ring });
+
+		let rate = Number(rateEl.value);
+		rateEl.oninput = () => {
+			rate = Number(rateEl.value);
+			elRate.textContent = rate.toLocaleString();
+		};
+
+		let totalSamples = 0;
+		let batches      = 0;
+		let costTotal    = 0;
+		// time of the next sample: advanced by the period, so a change of the rate leaves past samples where they are
+		let nextT        = 0;
+
+		// Batch tick: every animation frame, ingest however many samples we'd have collected
+		// since the last frame at the current sample rate.
+		let lastFrame = performance.now();
+
+		function tick(now) {
+			const elapsed = now - lastFrame;
+			const due     = Math.round(rate * elapsed / 1000);
+			// a hidden tab gets no frames: of what is due after it, only what the ring holds is made
+			const chunk   = Math.min(due, CAPACITY - 1);
+			nextT        += (due - chunk) * (1000 / rate);
+			lastFrame     = now;
+
+			if (chunk > 0) {
+				const t0 = performance.now();
+				for (let i = 0; i < chunk; i++) {
+					const tMs = nextT;
+					nextT += 1000 / rate;
+					// Composite signal: low-freq carrier + high-freq tone + noise
+					const v = Math.sin(tMs / 13.7)
+					        + Math.sin(tMs / 0.7) * 0.3
+					        + (Math.random() - 0.5) * 0.2;
+					ys[ring.next] = v;
+					ring.append(tMs);
+				}
+				u.setData(data, { ring, fit: false });
+				const t1 = performance.now();
+
+				costTotal += t1 - t0;
+				batches++;
+				totalSamples += chunk;
+
+				elBatch.textContent = batches.toLocaleString();
+				elTotal.textContent = totalSamples.toLocaleString();
+				elPush.textContent  = (costTotal / batches).toFixed(2) + ' ms';
+			}
+
+			requestAnimationFrame(tick);
+		}
+		requestAnimationFrame(tick);
+	</script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Tooltips (closest)</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<link rel="stylesheet" href="dark.css">
+	<style>
+		.uplot {
+			display: inline-block;
+			vertical-align: top;
+			width: min-content;
+		}
+
+		.u-over {
+			box-shadow: 0px 0px 0px 0.5px #ccc;
+		}
+
+		.u-legend {
+			text-align: left;
+			padding-left: 50px;
+		}
+
+		.u-inline tr {
+			margin-right: 8px;
+		}
+
+		.u-label {
+			font-size: 12px;
+		}
+
+		.u-tooltip {
+			font-size: 10pt;
+			position: absolute;
+			background: #1c2028;
+			display: none;
+			border: 2px solid #e6e6e6;
+			padding: 4px;
+			pointer-events: none;
+			z-index: 100;
+			white-space: pre;
+			font-family: monospace;
+		}
+	</style>
+</head>
+<body>
+	<script type="module">
+		import uPlot from '/src/uPlot.ts';
+
+		const seriesColors = ["#7cb5ec", "#434348", "#90ed7d", "#f7a35c", "#8085e9", "#f15c80", "#e4d354", "#2b908f", "#f45b5b", "#91e8e1"];
+		const interpolatedColor = "#fcb0f1";
+
+		function tooltipPlugin({onclick, commits, isInterpolated, shiftX = 10, shiftY = 10}) {
+			let tooltipLeftOffset = 0;
+			let tooltipTopOffset = 0;
+
+			const tooltip = document.createElement("div");
+			tooltip.className = "u-tooltip";
+
+			let seriesIdx = null;
+			let dataIdx = null;
+
+			const fmtDate = uPlot.fmtDate("{M}/{D}/{YY} {h}:{mm}:{ss} {AA}");
+
+			let over;
+
+			let tooltipVisible = false;
+
+			function showTooltip() {
+				if( tooltipVisible ) return;
+
+				tooltip.style.display = "block";
+				over.style.cursor = "pointer";
+				tooltipVisible = true;
+			}
+
+			function hideTooltip() {
+				if( !tooltipVisible ) return;
+
+				tooltip.style.display = "none";
+				over.style.cursor = null;
+				tooltipVisible = false;
+			}
+
+			function setTooltip(u) {
+				showTooltip();
+
+				const top = u.valToPos(u.data[seriesIdx][dataIdx], 'y');
+				const lft = u.valToPos(u.data[        0][dataIdx], 'x');
+
+				tooltip.style.top  = (tooltipTopOffset  + top + shiftX) + "px";
+				tooltip.style.left = (tooltipLeftOffset + lft + shiftY) + "px";
+
+				tooltip.style.borderColor = isInterpolated(dataIdx) ? interpolatedColor : seriesColors[seriesIdx - 1];
+				const pctSinceStart = (((u.data[seriesIdx][dataIdx] - u.data[seriesIdx][0]) / u.data[seriesIdx][0]) * 100).toFixed(2);
+				tooltip.textContent = (
+					fmtDate(new Date(u.data[0][dataIdx] * 1e3)) + " - " + commits[dataIdx][1].slice(0,10) + "\n" +
+					uPlot.fmtNum(u.data[seriesIdx][dataIdx]) + " (" + pctSinceStart + "% since start)"
+				);
+			}
+
+			return {
+				hooks: {
+					ready: [
+						u => {
+							over = u.over;
+							tooltipLeftOffset = parseFloat(over.style.left);
+							tooltipTopOffset = parseFloat(over.style.top);
+							u.root.querySelector(".u-wrap").appendChild(tooltip);
+
+							let clientX;
+							let clientY;
+
+							over.addEventListener("mousedown", e => {
+								clientX = e.clientX;
+								clientY = e.clientY;
+							});
+
+							over.addEventListener("mouseup", e => {
+								// clicked in-place
+								if (e.clientX == clientX && e.clientY == clientY)
+									if (seriesIdx != null && dataIdx != null) onclick(u, seriesIdx, dataIdx);
+							});
+						}
+					],
+					setCursor: [
+						u => {
+							const c = u.cursor;
+
+							if( dataIdx == c.idx ) return;
+
+							dataIdx = c.idx;
+
+							if (seriesIdx != null)
+								setTooltip(u);
+						}
+					],
+					setSeries: [
+						(u, sidx) => {
+							if( seriesIdx == sidx ) return;
+
+							seriesIdx = sidx;
+
+							if (sidx == null)
+								hideTooltip();
+							else if (dataIdx != null)
+								setTooltip(u);
+						}
+					],
+					drawAxes: [
+						u => {
+							const { ctx } = u;
+							const { left, top, width, height } = u.bbox;
+
+							const interpolatedColorWithAlpha = "#fcb0f17a";
+
+							ctx.save();
+
+							ctx.strokeStyle = interpolatedColorWithAlpha;
+							ctx.beginPath();
+
+							const [ i0, i1 ] = u.series[0].idxs;
+
+							for (let j = i0; j <= i1; j++) {
+								const v = u.data[0][j];
+
+								if( !isInterpolated(j) ) continue;
+
+								const cx = Math.round(u.valToPos(v, 'x', true));
+								ctx.moveTo(cx, top);
+								ctx.lineTo(cx, top + height);
+							}
+
+							ctx.closePath();
+							ctx.stroke();
+							ctx.restore();
+						},
+					],
+				}
+			};
+		}
+
+		function genPlotOpts({title, width, height, yAxisLabel, series, commits, stat, isInterpolated, alpha = 0.3, prox = 5}) {
+			return {
+				title,
+				width,
+				height,
+				series,
+				legend: {
+					live: false,
+				},
+				focus: {
+					alpha,
+				},
+				cursor: {
+					focus: {
+						prox,
+					},
+				},
+				scales: {
+					y: {
+						range: (self, [dataMin, dataMax]) => uPlot.rangeNum(0, dataMax, 0.2, true)
+					}
+				},
+				axes: [
+					{
+						grid: {
+							show: false,
+						}
+					},
+					{
+						label: yAxisLabel,
+						space: 24,
+						values: (self, splits) => {
+							return splits.map(v => {
+								return (
+									v >= 1e12 ? v/1e12 + "T" :
+									v >= 1e9  ? v/1e9  + "G" :
+									v >= 1e6  ? v/1e6  + "M" :
+									v >= 1e3  ? v/1e3  + "k" :
+									v
+								);
+							});
+						},
+					},
+				],
+				plugins: [
+					tooltipPlugin({
+						onclick(u, seriesIdx, dataIdx) {
+							const thisCommit = commits[dataIdx][1];
+							const prevCommit = (commits[dataIdx-1] || [null,null])[1];
+							window.open(`https://perf.rust-lang.org/compare.html?start=${prevCommit}&end=${thisCommit}&stat=${stat}`);
+						},
+						commits,
+						isInterpolated,
+					}),
+				],
+			};
+		}
+
+		function renderPlots(data, state) {
+			for (const benchName in data.benchmarks) {
+				const benchKinds = data.benchmarks[benchName];
+
+				function isInterpolated(dataIdx) {
+					return benchKinds.interpolated.has(dataIdx);
+				}
+
+				let i = 0;
+
+				for (const benchKind in benchKinds) {
+					if (benchKind == "interpolated")
+						continue;
+
+					const cacheStates = benchKinds[benchKind];
+
+					const yAxisLabel = i == 0 ? "Value" : null;
+
+					const seriesOpts = [{}];
+
+					const xVals = data.commits.map(c => c[0]);
+
+					const plotData = [xVals];
+
+					let j = 0;
+
+					for (const cacheState in cacheStates) {
+						const yVals = cacheStates[cacheState];
+
+						plotData.push(yVals);
+
+						seriesOpts.push({
+							label: cacheState,
+							width: devicePixelRatio,
+							stroke: seriesColors[j],
+						});
+
+						j++;
+					}
+
+					const plotOpts = genPlotOpts({
+						title: benchName + "-" + benchKind,
+						width: window.innerWidth - 16,
+						height: 600,
+						yAxisLabel,
+						series: seriesOpts,
+						commits: data.commits,
+						stat: state.stat,
+						isInterpolated,
+					});
+
+					const u = new uPlot(plotOpts, plotData, document.body);
+
+					i++;
+				}
+			}
+		}
+
+		function prepData(data) {
+			const sortedBenchNames = Object.keys(data.benchmarks).sort();
+
+			const benchmarks = {};
+
+			sortedBenchNames.forEach(name => {
+				const { Check, Debug, Opt } = data.benchmarks[name];
+
+				benchmarks[name] = {
+					interpolated: new Set(data.benchmarks[name].interpolated),
+				//	check: Check,
+				//	debug: Debug,
+					opt:   Opt,
+				}
+			});
+
+			data.benchmarks = benchmarks;
+
+			return data;
+		}
+
+		const state = {
+			start: "",
+			end: "",
+			stat: "instructions:u",
+			absolute: true,
+		};
+
+		fetch("data/rustc-perf.json", state).then(r => r.json()).then(prepData).then(data => renderPlots(data, state));
+	</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+/* The dark page of the demos. The charts take their text, grid and cursor colors from it. */
+:root { color-scheme: dark; }
+body { background: #14161b; color: #d7dbe3; }
+a { color: #7ab8f5; }

@@ -1,0 +1,97 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<title>Scatter &amp; Bubble</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+
+		<link rel="stylesheet" href="/src/uPlot.css">
+		<link rel="stylesheet" href="dark.css">
+	</head>
+	<body>
+		<script type="module">
+			import uPlot, { scatter } from '/src/index.ts';
+
+			const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+			const column  = (len, fn) => Float32Array.from({ length: len }, fn);
+
+			// each series brings its own typed columns (series.xy); scatter draws them by default
+			const stroke = ['#ff6b6b', '#3fcf7f', '#5b8cff', '#ff79e1'];
+			const fill   = ['rgba(255,107,107,0.3)', 'rgba(63,207,127,0.3)', 'rgba(91,140,255,0.3)', 'rgba(255,121,225,0.3)'];
+
+			new uPlot({
+				title: 'Scatter Plot',
+				width: 1920,
+				height: 600,
+				legend: { live: false },
+				scales: { x: { time: false } },
+				series: [
+					{},
+					...stroke.map((color, i) => ({
+						label: 'Series ' + (i + 1),
+						stroke: color,
+						fill: fill[i],
+						xy: { x: column(10000, () => randInt(0, 500)), y: column(10000, () => randInt(0, 500)) },
+					})),
+				],
+			}, undefined, document.body);
+
+			// bubbles: the area of a marker grows with the population
+			const count    = 50;
+			const maxSize  = 60;   // diameter, css px
+			const regions  = ['Region A', 'Region B', 'Region C', 'Region E'].map((label, i) => {
+				const population = column(count, () => randInt(1, 10000));
+				const y          = column(count, () => i == 0 ? -randInt(0, 500) : randInt(0, 500));
+				return {
+					label,
+					population,
+					countries: Array.from({ length: count }, () => (Math.random() + 1).toString(36).substring(7)),
+					xy: { x: column(count, () => randInt(0, 500)), y, size: population.map(p => maxSize * Math.sqrt(p / 10000)) },
+				};
+			});
+
+			const legendValues = (u, seriesIdx, dataIdx, out) => {
+				const region = regions[seriesIdx - 1];
+
+				// no index: nothing hovered
+				if (dataIdx == null)
+					return;
+
+				const { x, y } = u.series[seriesIdx].xy;
+
+				out[0] = region.countries[dataIdx];
+				out[1] = region.population[dataIdx];
+				out[2] = '$' + x[dataIdx];
+				out[3] = '$' + y[dataIdx];
+			};
+
+			new uPlot({
+				title: 'Bubble Plot',
+				width: 1920,
+				height: 600,
+				legend: { columns: ['Country', 'Population', 'GDP', 'Income'] },
+				cursor: { focus: { prox: 1e3, alpha: 0.3 } },
+				axes: [
+					{ label: 'GDP' },
+					{ label: 'Income 1' },
+					{ side: 'right', scale: 'y2', stroke: '#ff6b6b', label: 'Income 2', grid: { show: false } },
+				],
+				scales: {
+					x: { time: false },
+					y2: { ori: 'vertical' },
+				},
+				series: [
+					{},
+					...regions.map((region, i) => ({
+						label: region.label,
+						scale: i == 0 ? 'y2' : 'y',
+						stroke: stroke[i],
+						fill: fill[i],
+						xy: region.xy,
+						values: legendValues,
+					})),
+				],
+			}, undefined, document.body);
+		</script>
+	</body>
+</html>

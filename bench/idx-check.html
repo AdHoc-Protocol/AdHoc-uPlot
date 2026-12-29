@@ -1,0 +1,163 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Min/max index check</title>
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<style>
+		body { font: 13px system-ui, sans-serif; margin: 12px; }
+		td, th { border: 1px solid #ccc; padding: 2px 8px; text-align: right; }
+		td:first-child { text-align: left; }
+		table { border-collapse: collapse; margin-bottom: 12px; }
+		.bad { color: #c00; font-weight: bold; }
+		#stage { position: absolute; left: -10000px; top: 0; }
+	</style>
+</head>
+<body>
+<h2>Min/max block index: identity & density threshold</h2>
+<p>Renders each scene with the index forced on (threshold 4 pts/col) and off (scan), pixel-diffs the canvases and
+compares y ranges; then times the line builder at several densities. Results in <code>window.__idx</code>.</p>
+<div id="status">…</div>
+<div id="out"></div>
+<div id="stage"></div>
+<script type="module">
+	import uPlot from '/src/uPlot.ts';
+	import * as builders from '/src/builders.ts';
+
+	// the linear module instance uPlot itself uses (HMR may append ?t= to its import)
+	const linUrl = performance.getEntriesByType('resource').map(e => e.name).find(n => n.includes('/src/paths/utils.ts'));
+	const Lin    = await import(linUrl);
+	const Mm     = await import(performance.getEntriesByType('resource').map(e => e.name).find(n => n.includes('/src/minMaxIndex.ts')));
+	Mm.setIdxEager(true);
+	// the check reads the chart's canvas: no lines through WebGPU
+	(await import(performance.getEntriesByType('resource').map(e => e.name).find(n => n.includes('/src/gpu.ts')))).setGpu(false);
+	const DEFAULT_THR = 16;
+
+	const status = document.getElementById('status');
+	const out    = document.getElementById('out');
+	const stage  = document.getElementById('stage');
+	const frame  = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+	function rng(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296; }
+
+	function walk(n, seed, f) {
+		const r = rng(seed), x = new Array(n), y = new Array(n);
+		let s = 0;
+		for (let i = 0; i < n; i++) { x[i] = i; s += r() - 0.5; y[i] = f ? f(i, s) : s; }
+		return [x, y];
+	}
+
+	const SCENES = {
+		dense:       () => { const [x, y] = walk(400000, 1); return { data: [Float64Array.from(x, v => v * 0.37), y] }; },
+		gaps:        () => ({ data: walk(300000, 2, (i, s) => i % 7919 < 500 ? null : i % 1013 == 0 ? NaN : s) }),
+		gapsSpan:    () => ({ data: walk(300000, 2, (i, s) => i % 7919 < 500 ? null : i % 1013 == 0 ? NaN : s), span: true }),
+		gapsRev:     () => ({ data: walk(300000, 2, (i, s) => i % 7919 < 500 ? null : i % 1013 == 0 ? NaN : s), dir: -1 }),
+		gapsVert:    () => ({ data: walk(300000, 2, (i, s) => i % 7919 < 500 ? null : i % 1013 == 0 ? NaN : s), ori: 'vertical' }),
+		undef:       () => ({ data: walk(300000, 7, (i, s) => i % 3 == 0 ? undefined : s) }),
+		zoomed:      () => ({ data: walk(400000, 1), zoom: [30000, 120000] }),
+		dirRev:      () => ({ data: walk(400000, 1), dir: -1 }),
+		vertical:    () => ({ data: walk(400000, 1), ori: 'vertical' }),
+		flatRuns:    () => ({ data: walk(300000, 0, i => Math.floor(i / 1000) % 3) }),
+		dupX:        () => { const [x, y] = walk(300000, 5); return { data: [x.map(v => Math.floor(v / 10)), y] }; },
+		ringWrap:    () => {
+			const ring = new uPlot.Ring(262144), y = ring.column(Float64Array), r = rng(3);
+			let s = 0;
+			for (let i = -100000; i < ring.mask; i++) { s += r() - 0.5; y[ring.next] = i % 50000 < 300 ? NaN : s; ring.append(i); }
+			return { data: [ring.x, y], ring };
+		},
+		ringPartial: () => {
+			const ring = new uPlot.Ring(524288), y = ring.column(Float64Array), [x, ys] = walk(300000, 4);
+			for (let i = 0; i < x.length; i++) { y[ring.next] = ys[i]; ring.append(x[i]); }
+			return { data: [ring.x, y], ring };
+		},
+		// incremental index upkeep: a wrapping ring streamed with the index alive
+		stream:      async el => {
+			const ring = new uPlot.Ring(262144), ys = ring.column(Float64Array), data = [ring.x, ys];
+			const u = new uPlot({ width: 1400, height: 400, scales: { x: { time: false } }, series: [{}, { stroke: 'red' }] }, undefined, el);
+			const show = () => u.batch(() => u.setData(data, { ring, fit: false }));
+			const s = t => Math.sin(t / 900) * 10 + Math.sin(t / 37) + (t % 9973 < 40 ? NaN : 0) + (t % 70001 == 0 ? 25 : 0);
+			const push = t => { ys[ring.next] = s(t); ring.append(t); };
+			show();
+			let t = 0;
+			for (; t < 300000; t++) { push(t); if (t % 5000 == 0) show(); }   // commit every 5000 so the index lives through the wrap
+			await frame();
+			for (let k = 0; k < 40; k++) { for (let j = 0; j <= 500; j++, t++) push(t); show(); }
+			return u;
+		},
+	};
+
+	async function render(name, thr) {
+		Lin.setIdxThreshold(thr);
+		const el = document.createElement('div');
+		stage.appendChild(el);
+		let u;
+		const sc = SCENES[name];
+		if (sc.length) u = await sc(el);
+		else {
+			const d = sc();
+			u = new uPlot({
+				width: d.ori == 'vertical' ? 500 : 1400, height: d.ori == 'vertical' ? 900 : 400,
+				scales: { x: { time: false, dir: d.dir ?? 1, ori: d.ori ?? 'horizontal' }, y: { ori: d.ori == 'vertical' ? 'horizontal' : 'vertical' } },
+				axes: d.ori == 'vertical' ? [{ side: 'left' }, { side: 'top' }] : [{}, {}],
+				series: [{}, { stroke: 'red', fill: 'rgba(255,0,0,0.1)', spanGaps: !!d.span }],
+			}, d.ring ? undefined : d.data, el);
+			if (d.ring) u.setData(d.data, { ring: d.ring });
+			if (d.zoom) u.batch(() => u.setScale('x', { min: d.zoom[0], max: d.zoom[1] }));
+		}
+		await frame();
+		u.batch(() => {});   // a chart far out of view has released its canvas
+		const c = u.ctx.canvas, px = new Uint32Array(u.ctx.getImageData(0, 0, c.width, c.height).data.buffer).slice();
+		const yr = [u.scales.y.min, u.scales.y.max];
+		u.destroy();
+		el.remove();
+		return { px, yr };
+	}
+
+	const identity = {};
+	let html = '<h3>Identity (index vs scan)</h3><table><tr><th>scene</th><th>diff px</th><th>y range</th></tr>';
+	for (const name in SCENES) {
+		status.textContent = 'identity ' + name;
+		const a = await render(name, Infinity), b = await render(name, 4);
+		let diff = 0;
+		for (let i = 0; i < a.px.length; i++) if (a.px[i] !== b.px[i]) diff++;
+		const ySame = a.yr[0] === b.yr[0] && a.yr[1] === b.yr[1];
+		identity[name] = { diff, ySame };
+		html += `<tr><td>${name}</td><td class="${diff ? 'bad' : ''}">${diff}</td><td class="${ySame ? '' : 'bad'}">${ySame ? 'same' : a.yr + ' | ' + b.yr}</td></tr>`;
+	}
+	out.insertAdjacentHTML('beforeend', html + '</table>');
+
+	// builder cost vs density (pts per pixel column), median of interleaved reps
+	status.textContent = 'timing';
+	const N = 2_000_000, x = new Float64Array(N), y = new Float64Array(N);
+	for (let i = 0, a = 0; i < N; i++) { x[i] = i; if (i % 100 === 0) a = Math.random(); y[i] = Math.sin(i / 300) + a + Math.random(); }
+	const el = document.createElement('div');
+	stage.appendChild(el);
+	const u = new uPlot({ width: 1400, height: 400, scales: { x: { time: false } }, series: [{}, { stroke: 'red' }] }, [x, y], el);
+	await frame();
+	const xDim = u.bbox.width, lin = builders.linear(), timing = {};
+	const med = a => a.sort((p, q) => p - q)[a.length >> 1];
+	html = '<h3>Line builder ms (scan / index)</h3><table><tr><th>pts/col</th><th>scan</th><th>index</th></tr>';
+	for (const ppc of [8, 16, 32, 96, 400, 1300]) {
+		const span = Math.min(N - 2000, Math.round(ppc * xDim));
+		u.batch(() => u.setScale('x', { min: 1000, max: 1000 + span }));
+		const S = { scan: [], idx: [] };
+		for (let rep = 0; rep < 5; rep++) for (const thr of [Infinity, 4]) {
+			Lin.setIdxThreshold(thr);
+			for (let i = 0; i < 3; i++) lin(u, 1, 1000, 1000 + span);
+			const t = performance.now();
+			for (let i = 0; i < 10; i++) lin(u, 1, 1000 + i, 1000 + span - i);
+			S[thr == 4 ? 'idx' : 'scan'].push((performance.now() - t) / 10);
+		}
+		timing[ppc] = { scan: +med(S.scan).toFixed(3), idx: +med(S.idx).toFixed(3) };
+		html += `<tr><td>${ppc}</td><td>${timing[ppc].scan}</td><td>${timing[ppc].idx}</td></tr>`;
+	}
+	u.destroy();
+	out.insertAdjacentHTML('beforeend', html + '</table>');
+
+	Lin.setIdxThreshold(DEFAULT_THR);
+	Mm.setIdxEager(false);
+	status.textContent = 'done';
+	window.__idx = { identity, timing, done: true };
+</script>
+</body>
+</html>

@@ -1,0 +1,1129 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<title>Gantt - uPlot</title>
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="stylesheet" href="/src/uPlot.css">
+	<style>
+		:root {
+			--bg-page:        #f5f6f8;
+			--bg-chart:       #fff;
+			--bg-sidebar:     #fafbfc;
+			--bg-sb-head:     #eef0f3;
+			--bg-row:         #fff;
+			--bg-row-hover:   #f1f5fb;
+			--bg-row-sel:     #d8e6fb;
+			--bg-row-summary: #f6f8fb;
+			--bg-row-summary-hover: #e9eef5;
+			--text-main:      #222;
+			--text-muted:     #555;
+			--text-head:      #555;
+			--text-twist:     #666;
+			--text-twist-h:   #000;
+			--border-strong:  #d6dae0;
+			--border-soft:    #eceef1;
+			--toolbar-bg:     #2b3a55;
+			--toolbar-bd:     #1d2740;
+			--toolbar-btn:    #4a5d82;
+			--toolbar-btn-h:  #5a6e94;
+			--tt-bg:          #2b3a55;
+			--tt-fg:          #fff;
+			--tt-acc:         #ffd96b;
+			color-scheme: light;
+		}
+		body.theme-dark {
+			--bg-page:        #0e1116;
+			--bg-chart:       #14181f;
+			--bg-sidebar:     #161b23;
+			--bg-sb-head:     #1d242e;
+			--bg-row:         #14181f;
+			--bg-row-hover:   #1f2733;
+			--bg-row-sel:     #2a3a59;
+			--bg-row-summary: #1a212a;
+			--bg-row-summary-hover: #232c38;
+			--text-main:      #e7ebf2;
+			--text-muted:     #a4adba;
+			--text-head:      #98a2b1;
+			--text-twist:     #98a2b1;
+			--text-twist-h:   #fff;
+			--border-strong:  #2a313c;
+			--border-soft:    #1f242c;
+			--toolbar-bg:     #0a0d12;
+			--toolbar-bd:     #000;
+			--toolbar-btn:    #1f2733;
+			--toolbar-btn-h:  #2a3340;
+			--tt-bg:          #0a0d12;
+			--tt-fg:          #e7ebf2;
+			--tt-acc:         #ffd96b;
+			color-scheme: dark;
+		}
+
+		html, body { margin: 0; padding: 0; height: 100%; font: 12px -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text-main); background: var(--bg-page); }
+		* { box-sizing: border-box; }
+
+		.gantt {
+			display: grid;
+			grid-template-columns: 420px 1fr;
+			grid-template-rows: 36px 1fr;
+			gap: 0;
+			height: 100vh;
+			background: var(--bg-chart);
+		}
+		.toolbar {
+			grid-column: 1 / span 2;
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			padding: 0 10px;
+			background: var(--toolbar-bg);
+			color: #fff;
+			border-bottom: 1px solid var(--toolbar-bd);
+		}
+		.toolbar h1 { font: 600 14px/1 -apple-system; margin: 0; flex: 0 0 auto; }
+		.toolbar .sep { flex: 1; }
+		.toolbar button {
+			background: var(--toolbar-btn); color: #fff; border: 1px solid var(--toolbar-btn-h);
+			padding: 4px 10px; border-radius: 3px; cursor: pointer; font-size: 12px;
+		}
+		.toolbar button:hover { background: var(--toolbar-btn-h); }
+		.toolbar select {
+			background: var(--toolbar-btn); color: #fff; border: 1px solid var(--toolbar-btn-h);
+			padding: 4px 6px; border-radius: 3px; font-size: 12px;
+		}
+		.toolbar .stat { opacity: .8; font-size: 11px; margin-right: 8px; }
+		.toolbar .theme-toggle {
+			display: inline-flex; align-items: center; justify-content: center;
+			width: 28px; height: 24px; padding: 0;
+		}
+
+		.sidebar {
+			border-right: 1px solid var(--border-strong);
+			overflow: hidden;
+			position: relative;
+			background: var(--bg-sidebar);
+		}
+		.sidebar-head {
+			display: grid;
+			grid-template-columns: 1fr 78px 78px 56px;
+			height: 44px;
+			background: var(--bg-sb-head);
+			border-bottom: 1px solid var(--border-strong);
+			font-weight: 600;
+			color: var(--text-head);
+		}
+		.sidebar-head > div {
+			padding: 0 8px;
+			display: flex; align-items: center;
+			border-right: 1px solid var(--border-strong);
+			font-size: 11px;
+			text-transform: uppercase;
+			letter-spacing: .04em;
+		}
+		.sidebar-head > div:last-child { border-right: 0; }
+		.sidebar-body {
+			position: absolute;
+			left: 0; right: 0; top: 44px; bottom: 0;
+			overflow-y: scroll;
+			overflow-x: hidden;
+		}
+		.sidebar-rows {
+			position: relative;
+		}
+		.row {
+			display: grid;
+			grid-template-columns: 1fr 78px 78px 56px;
+			border-bottom: 1px solid var(--border-soft);
+			cursor: default;
+			user-select: none;
+			background: var(--bg-row);
+		}
+		.row:hover { background: var(--bg-row-hover); }
+		.row.selected { background: var(--bg-row-sel); }
+		.row.summary { background: var(--bg-row-summary); font-weight: 600; }
+		.row.summary:hover { background: var(--bg-row-summary-hover); }
+		.row > div {
+			padding: 0 8px;
+			display: flex; align-items: center;
+			border-right: 1px solid var(--border-soft);
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.row > div:last-child { border-right: 0; }
+		.row .name { gap: 2px; }
+		.row .twist {
+			width: 14px; height: 14px;
+			display: inline-flex; align-items: center; justify-content: center;
+			cursor: pointer; color: var(--text-twist);
+			flex: 0 0 14px;
+		}
+		.row .twist:hover { color: var(--text-twist-h); }
+		.row.collapsed .twist::before { content: "▶"; font-size: 9px; }
+		.row.expanded  .twist::before { content: "▼"; font-size: 9px; }
+		.row .leaf-pad { width: 14px; flex: 0 0 14px; }
+		.row .label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+		.row .num { justify-content: flex-end; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+		.chart-wrap {
+			position: relative;
+			overflow: hidden;
+			background: var(--bg-chart);
+		}
+		.chart-host {
+			position: absolute;
+			inset: 0;
+		}
+		.tooltip {
+			position: absolute;
+			pointer-events: none;
+			background: var(--tt-bg);
+			color: var(--tt-fg);
+			padding: 6px 10px;
+			font-size: 11px;
+			border-radius: 4px;
+			box-shadow: 0 4px 12px rgba(0,0,0,.35);
+			white-space: nowrap;
+			z-index: 10;
+			opacity: 0;
+			transition: opacity .12s;
+			line-height: 1.45;
+		}
+		.tooltip.show { opacity: 1; }
+		.tooltip b { color: var(--tt-acc); }
+
+		.uplot { background: transparent; }
+		.uplot .u-legend { display: none; }
+	</style>
+</head>
+<body>
+
+<div class="gantt">
+	<div class="toolbar">
+		<h1>Gantt - uPlot</h1>
+		<span class="stat" id="stat"></span>
+		<span class="sep"></span>
+		<button id="b-collapse">Collapse all</button>
+		<button id="b-expand">Expand all</button>
+		<button id="b-fit">Fit to data</button>
+		<button id="b-today">Jump to today</button>
+		<select id="zoom">
+			<option value="d">Days</option>
+			<option value="w" selected>Weeks</option>
+			<option value="m">Months</option>
+			<option value="q">Quarters</option>
+		</select>
+		<button id="b-theme" class="theme-toggle" title="Toggle theme">🌙</button>
+	</div>
+	<div class="sidebar">
+		<div class="sidebar-head">
+			<div>Task</div>
+			<div>Start</div>
+			<div>Finish</div>
+			<div>Days</div>
+		</div>
+		<div class="sidebar-body" id="sb-body">
+			<div class="sidebar-rows" id="sb-rows"></div>
+		</div>
+	</div>
+	<div class="chart-wrap" id="chart-wrap">
+		<div class="chart-host" id="chart-host"></div>
+		<div class="tooltip" id="tt"></div>
+	</div>
+</div>
+
+<script type="module">
+import uPlot from '/src/uPlot.ts';
+
+// =====================================================================
+// Theme - canvas-drawn elements (bars, arrows, gridlines, axis text)
+// can't use CSS variables. We hold their colors in a mutable JS object
+// and have axis stroke functions read from it, so toggling is one
+// mutation + one redraw - no API surgery.
+// =====================================================================
+const THEMES = {
+	light: {
+		palette: [
+			{ bar: "#3b82f6", strong: "#1d4ed8" },
+			{ bar: "#14b8a6", strong: "#0f766e" },
+			{ bar: "#f59e0b", strong: "#b45309" },
+			{ bar: "#ef4444", strong: "#b91c1c" },
+			{ bar: "#8b5cf6", strong: "#5b21b6" },
+			{ bar: "#10b981", strong: "#047857" },
+			{ bar: "#ec4899", strong: "#9d174d" },
+			{ bar: "#0ea5e9", strong: "#0369a1" },
+		],
+		rowStripe:    "#fafbfc",
+		weekend:      "rgba(120,140,170,0.07)",
+		todayBand:    "rgba(239,68,68,0.06)",
+		todayLine:    "#ef4444",
+		arrow:        "rgba(60,70,90,0.55)",
+		barOutline:   "rgba(0,0,0,0.2)",
+		barOutlineH:  "rgba(0,0,0,0.5)",
+		barOutlineS:  "#000",
+		milestoneEdge:"#000",
+		axisText:     "#5a6473",
+		axisTextTop:  "#3a4150",
+		axisGrid:     "#e6e9ee",
+		axisTick:     "#c4cad3",
+	},
+	dark: {
+		palette: [
+			{ bar: "#60a5fa", strong: "#2563eb" },
+			{ bar: "#2dd4bf", strong: "#0d9488" },
+			{ bar: "#fbbf24", strong: "#d97706" },
+			{ bar: "#f87171", strong: "#dc2626" },
+			{ bar: "#a78bfa", strong: "#7c3aed" },
+			{ bar: "#34d399", strong: "#059669" },
+			{ bar: "#f472b6", strong: "#db2777" },
+			{ bar: "#38bdf8", strong: "#0284c7" },
+		],
+		rowStripe:    "rgba(255,255,255,0.025)",
+		weekend:      "rgba(120,140,170,0.10)",
+		todayBand:    "rgba(248,113,113,0.10)",
+		todayLine:    "#f87171",
+		arrow:        "rgba(180,190,210,0.55)",
+		barOutline:   "rgba(0,0,0,0.55)",
+		barOutlineH:  "rgba(255,255,255,0.45)",
+		barOutlineS:  "#fff",
+		milestoneEdge:"#0a0d12",
+		axisText:     "#a4adba",
+		axisTextTop:  "#cdd5e1",
+		axisGrid:     "#222831",
+		axisTick:     "#3a414d",
+	},
+};
+
+const theme = { ...THEMES.light };  // mutable holder; refs into this object stay live
+function applyTheme(name) {
+	Object.assign(theme, THEMES[name]);
+	document.body.classList.toggle("theme-dark", name === "dark");
+	const btn = document.getElementById("b-theme");
+	if (btn) btn.textContent = name === "dark" ? "☀️" : "🌙";
+	try { localStorage.setItem("gantt-theme", name); } catch {}
+	if (typeof plot !== "undefined") plot.redraw();
+}
+
+// =====================================================================
+// Demo data - synthesized project plan with phases, sub-phases, tasks,
+// summary roll-ups, dependencies, milestones, and progress tracking.
+// =====================================================================
+const ONE_DAY = 86400;
+const ONE_WEEK = 7 * ONE_DAY;
+
+const today = (() => {
+	const d = new Date(); d.setHours(0, 0, 0, 0); return Math.floor(d.getTime() / 1000);
+})();
+
+const startOfPlan = today - 60 * ONE_DAY;
+const endOfPlan   = today + 300 * ONE_DAY;
+
+let nextId = 1;
+
+const PHASE_NAMES = [
+	"Discovery & Research", "Requirements", "Architecture", "Design System",
+	"Backend Services", "Frontend Application", "Data Pipeline", "DevOps & SRE",
+	"Security Review", "Quality Assurance", "Beta Rollout", "Launch & GA",
+];
+const SUB_NAMES = [
+	"Kickoff", "Specifications", "Prototype", "Build", "Integration",
+	"Hardening", "Documentation", "Sign-off",
+];
+const TASK_VERBS = [
+	"Implement", "Refactor", "Migrate", "Validate", "Configure",
+	"Profile", "Document", "Review", "Test", "Optimize",
+	"Deploy", "Audit", "Mock", "Wire up", "Stub out",
+	"Backfill", "Tune", "Schema for", "Cache", "Investigate",
+];
+const TASK_NOUNS = [
+	"auth flow", "billing API", "search index", "cache layer", "ETL job",
+	"observability", "dashboard", "permission model", "rate limiter",
+	"feature flags", "i18n", "email pipeline", "queue worker", "data export",
+	"webhook handler", "settings UI", "onboarding", "feedback widget",
+	"telemetry", "blob storage", "report builder", "audit log",
+];
+
+let rng_state = 1;
+function rnd() { rng_state = (rng_state * 1664525 + 1013904223) >>> 0; return rng_state / 0x100000000; }
+function rndInt(min, max) { return min + Math.floor(rnd() * (max - min + 1)); }
+function pick(arr) { return arr[Math.floor(rnd() * arr.length)]; }
+
+const tasks = [];
+const tasksById = new Map();
+
+function addTask(t) {
+	t.id = nextId++;
+	tasks.push(t);
+	tasksById.set(t.id, t);
+	return t;
+}
+
+// Generate hierarchy: 12 phases, 4-8 sub-phases each, 6-12 tasks each
+PHASE_NAMES.forEach((pname, pi) => {
+	const phaseStart = startOfPlan + pi * 22 * ONE_DAY + rndInt(0, 5) * ONE_DAY;
+	const colorIdx = pi % 8;
+	const phase = addTask({
+		parent: null, name: pname, isSummary: true, isMilestone: false,
+		start: phaseStart, end: phaseStart + ONE_DAY,
+		progress: 0, colorIdx,
+		depth: 0,
+	});
+
+	const subCount = rndInt(4, 8);
+	let subCursor = phase.start;
+	for (let si = 0; si < subCount; si++) {
+		const subName = pick(SUB_NAMES);
+		const sub = addTask({
+			parent: phase.id, name: subName, isSummary: true, isMilestone: false,
+			start: subCursor, end: subCursor + ONE_DAY,
+			progress: 0, colorIdx,
+			depth: 1,
+		});
+
+		const taskCount = rndInt(6, 12);
+		let leafCursor = subCursor;
+		const subLeafIds = [];
+		for (let ti = 0; ti < taskCount; ti++) {
+			const dur = rndInt(2, 12) * ONE_DAY;
+			const slack = rndInt(0, 3) * ONE_DAY;
+			const ls = leafCursor + slack;
+			const le = ls + dur;
+			const isMilestone = rnd() < 0.05;
+			const leaf = addTask({
+				parent: sub.id, name: `${pick(TASK_VERBS)} ${pick(TASK_NOUNS)}`,
+				isSummary: false, isMilestone,
+				start: isMilestone ? ls : ls,
+				end:   isMilestone ? ls : le,
+				progress: clamp01((today - ls) / Math.max(1, le - ls) + (rnd() - 0.5) * 0.2),
+				colorIdx,
+				depth: 2,
+				deps: [],
+			});
+			subLeafIds.push(leaf.id);
+
+			// chain dependency on previous leaf ~70% of the time
+			if (ti > 0 && rnd() < 0.7) leaf.deps.push(subLeafIds[ti - 1]);
+
+			leafCursor = le - rndInt(0, Math.floor(dur / ONE_DAY / 2)) * ONE_DAY;
+		}
+
+		subCursor = leafCursor + rndInt(0, 4) * ONE_DAY;
+	}
+});
+
+function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+// Roll up summary start/end from descendant leaves
+function rollupSummaries() {
+	const childrenOf = new Map();
+	tasks.forEach(t => {
+		if( t.parent == null ) return;
+
+		let arr = childrenOf.get(t.parent);
+		if (!arr) childrenOf.set(t.parent, arr = []);
+		arr.push(t);
+	});
+	function visit(t) {
+		if (!t.isSummary) return;
+		const kids = childrenOf.get(t.id) || [];
+		kids.forEach(visit);
+		if( !kids.length ) return;
+
+		t.start = Math.min(...kids.map(k => k.start));
+		t.end   = Math.max(...kids.map(k => k.end));
+		let prog = 0, w = 0;
+		kids.forEach(k => {
+			const dur = Math.max(1, k.end - k.start);
+			prog += (k.progress || 0) * dur;
+			w += dur;
+		});
+		t.progress = w ? prog / w : 0;
+	}
+	tasks.filter(t => t.parent == null).forEach(visit);
+}
+rollupSummaries();
+
+document.getElementById("stat").textContent =
+	`${tasks.length} tasks · ${tasks.filter(t => !t.isSummary).length} leaves · ${tasks.filter(t => t.deps && t.deps.length).length} dependencies`;
+
+// =====================================================================
+// Layout: flatten visible rows respecting collapsed groups.
+// =====================================================================
+const collapsed = new Set();
+let flatRows = [];      // visible rows in display order
+let rowOf = new Map();  // task.id -> row index
+
+function rebuildRows() {
+	flatRows = [];
+	rowOf = new Map();
+	const childrenOf = new Map();
+	tasks.forEach(t => {
+		if( t.parent == null ) return;
+
+		let arr = childrenOf.get(t.parent);
+		if (!arr) childrenOf.set(t.parent, arr = []);
+		arr.push(t);
+	});
+	const roots = tasks.filter(t => t.parent == null);
+	function visit(t) {
+		rowOf.set(t.id, flatRows.length);
+		flatRows.push(t);
+		if (t.isSummary && !collapsed.has(t.id)) (childrenOf.get(t.id) || []).forEach(visit);
+	}
+	roots.forEach(visit);
+}
+rebuildRows();
+
+// =====================================================================
+// View state: row scroll, row height, x range.
+// =====================================================================
+const ROW_PX = 24;
+let scrollRow = 0;          // top row index (float, animatable)
+let visibleRowsF = 30;      // computed from chart height / ROW_PX
+let xMin = today - 30 * ONE_DAY;
+let xMax = today + 90 * ONE_DAY;
+
+function fitToData() {
+	const span = endOfPlan - startOfPlan;
+	xMin = startOfPlan - span * 0.02;
+	xMax = endOfPlan + span * 0.02;
+}
+
+// =====================================================================
+// Hit-testing index: rebuilt every draw, in CSS pixels relative to plot.
+// =====================================================================
+const hitItems = [];   // { task, row, x0, x1, top, h }
+let hoveredTaskId = null;
+let selectedTaskId = null;
+
+function hitTest(cssX, cssY) {
+	for (let i = hitItems.length - 1; i >= 0; i--) {
+		const it = hitItems[i];
+		if (cssX >= it.x0 - 4 && cssX <= it.x1 + 4 && cssY >= it.top && cssY <= it.top + it.h)
+			return it;
+	}
+	return null;
+}
+
+function edgeKind(it, cssX) {
+	const EDGE = 6;
+	if (cssX <= it.x0 + EDGE) return "L";
+	if (cssX >= it.x1 - EDGE) return "R";
+	return "M";
+}
+
+// =====================================================================
+// Sidebar DOM refs are declared BEFORE the chart is created, because the
+// chart's setSize hook fires renderSidebar() during construction.
+// =====================================================================
+const sbBody = document.getElementById("sb-body");
+const sbRows = document.getElementById("sb-rows");
+let suppressSbScroll = false;
+
+function fmtDate(unix) {
+	const d = new Date(unix * 1000);
+	const m = String(d.getMonth() + 1).padStart(2, "0");
+	const day = String(d.getDate()).padStart(2, "0");
+	return `${d.getFullYear()}-${m}-${day}`;
+}
+
+function escapeHtml(s) {
+	return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function renderSidebar() {
+	sbRows.style.height = (flatRows.length * ROW_PX) + "px";
+	const top = sbBody.scrollTop;
+	const startRow = Math.max(0, Math.floor(top / ROW_PX) - 5);
+	const endRow   = Math.min(flatRows.length, Math.ceil((top + sbBody.clientHeight) / ROW_PX) + 5);
+	const out = [];
+	for (let i = startRow; i < endRow; i++) {
+		const t = flatRows[i];
+		const cls = [
+			"row",
+			t.isSummary ? "summary" : "",
+			t.isSummary ? (collapsed.has(t.id) ? "collapsed" : "expanded") : "",
+			selectedTaskId === t.id ? "selected" : "",
+		].join(" ");
+		const indent = t.depth * 14;
+		const twist = t.isSummary
+			? `<span class="twist" data-toggle="${t.id}"></span>`
+			: `<span class="leaf-pad"></span>`;
+		const days = Math.max(1, Math.round((t.end - t.start) / ONE_DAY)) || (t.isMilestone ? 0 : 1);
+		out.push(
+			`<div class="${cls}" data-id="${t.id}" style="position:absolute;left:0;right:0;top:${i*ROW_PX}px;height:${ROW_PX}px">
+				<div class="name" style="padding-left:${8 + indent}px">
+					${twist}<span class="label" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
+				</div>
+				<div class="num">${fmtDate(t.start)}</div>
+				<div class="num">${fmtDate(t.end)}</div>
+				<div class="num">${t.isMilestone ? "-" : days}</div>
+			</div>`
+		);
+	}
+	sbRows.innerHTML = out.join("");
+}
+
+function syncSidebarScroll() {
+	suppressSbScroll = true;
+	sbBody.scrollTop = scrollRow * ROW_PX;
+	suppressSbScroll = false;
+	renderSidebar();
+}
+
+function clampScroll() {
+	const maxScroll = Math.max(0, flatRows.length - visibleRowsF);
+	if (scrollRow > maxScroll) scrollRow = maxScroll;
+	if (scrollRow < 0) scrollRow = 0;
+	syncSidebarScroll();
+}
+
+// =====================================================================
+// Build the uPlot chart.
+// =====================================================================
+const chartHost = document.getElementById("chart-host");
+
+function rangeY() { return [scrollRow, scrollRow + visibleRowsF]; }
+
+// Returning null skips drawPath entirely - we paint everything in the `draw`
+// hook ourselves, so the lone "tasks" series exists only to give uPlot a valid
+// shape to range and tick against.
+const noopPaths = () => () => null;
+
+const opts = {
+	width: 800, height: 600,
+	padding: [0, 8, 0, 0],
+	cursor: { show: false },
+	legend: { show: false },
+	scales: {
+		// X range MUST passthrough: uPlot's scale-ranging always invokes the X
+		// range fn even after an explicit pan (line ~2082 in uPlot.ts). Returning
+		// closure values would clobber the user's drag delta with stale state and
+		// horizontal panning would silently revert. The initial view is set via
+		// the dummy data column (initialData below) instead.
+		x: { time: true, range: (u, [dMin, dMax]) => [dMin, dMax] },
+		// dir: -1 puts scale.min at the TOP of the canvas so row 0 is at top;
+		// it also flips the sign that uPlot's drag-pan applies to Y, which makes
+		// dragging the chart downward reveal earlier rows (Maps-style).
+		y: { range: () => rangeY(), distr: 'linear', auto: false, dir: -1 },
+	},
+	axes: [
+		{
+			scale: "x", side: 'bottom',
+			grid:   { stroke: () => theme.axisGrid, width: 1 },
+			ticks:  { stroke: () => theme.axisTick, width: 1, size: 6 },
+			stroke: () => theme.axisText,
+			font:   "11px -apple-system, Segoe UI, Roboto, sans-serif",
+		},
+		{ scale: "y", show: false },
+		{
+			scale: "x", side: 'top',
+			grid:   { show: false },
+			ticks:  { stroke: () => theme.axisTick, width: 1, size: 6 },
+			stroke: () => theme.axisTextTop,
+			font:   "600 11px -apple-system, Segoe UI, Roboto, sans-serif",
+		},
+	],
+	series: [
+		{},
+		{ label: "tasks", paths: noopPaths(), points: { show: false } },
+	],
+	hooks: {
+		init: [u => { wireInteractions(u); }],
+		setSize: [u => { recomputeVisibleRows(u); renderSidebar(); }],
+		setScale: [(u, key) => {
+			if (key === "x") {
+				xMin = u.scales.x.min;
+				xMax = u.scales.x.max;
+			} else if (key === "y") {
+				// Drag-pan on Y writes scale.y.min directly; mirror it into scrollRow
+				// so the sidebar tracks. If the user over-pans past the row range,
+				// clamp and write the corrected value back next microtask.
+				const newScroll = u.scales.y.min;
+				if (Math.abs(newScroll - scrollRow) > 0.001) {
+					const maxScroll = Math.max(0, flatRows.length - visibleRowsF);
+					const clamped = Math.max(0, Math.min(newScroll, maxScroll));
+					scrollRow = clamped;
+					syncSidebarScroll();
+					if (Math.abs(clamped - newScroll) > 0.001)
+						queueMicrotask(() =>
+							u.batch(() => u.setScale("y", { min: clamped, max: clamped + visibleRowsF })));
+				}
+			}
+		}],
+		drawClear: [u => { paintBackground(u); }],
+		draw: [u => { paintBars(u); paintArrows(u); paintTodayLine(u); }],
+	},
+};
+
+// Dummy series column. The X values define the chart's initial X scale -
+// uPlot picks up the data extent during autoScaleX. Set them to match the
+// desired initial view (today minus 30 days through today plus 90 days).
+const initialData = [
+	[xMin, xMax],
+	[0, 0],
+];
+
+function makeChart() {
+	chartHost.innerHTML = "";
+	const u = new uPlot(opts, initialData, chartHost);
+	const wrap = document.getElementById("chart-wrap");
+	const fit = () => u.setSize({ width: wrap.clientWidth, height: wrap.clientHeight });
+	fit();
+	new ResizeObserver(fit).observe(wrap);
+	return u;
+}
+
+const plot = makeChart();
+recomputeVisibleRows(plot);
+renderSidebar();
+
+function recomputeVisibleRows(u) {
+	const h = u.bbox.height / u.pxRatio;
+	visibleRowsF = Math.max(1, h / ROW_PX);
+	if (u.status > 0) {
+		// Defer: the setSize hook fires from within a _commit where shouldSetSize
+		// is still true. Calling setScale (which triggers another _commit) inside
+		// that window would re-enter the setSize branch and recurse forever.
+		queueMicrotask(() => u.setScale("y", { min: scrollRow, max: scrollRow + visibleRowsF }));
+	}
+}
+
+// =====================================================================
+// Drawing - backgrounds (weekends, today highlight band) and bars.
+// =====================================================================
+function paintBackground(u) {
+	const ctx = u.ctx;
+	const px = u.pxRatio;
+	const bb = u.bbox;
+	ctx.save();
+
+	// alternating row stripes
+	ctx.fillStyle = theme.rowStripe;
+	const rowH = bb.height / visibleRowsF;
+	const startRow = Math.floor(scrollRow);
+	for (let r = startRow; r < startRow + visibleRowsF + 1; r++)
+		if (r % 2 === 0) {
+			const y = bb.top + (r - scrollRow) * rowH;
+			ctx.fillRect(bb.left, y, bb.width, rowH);
+		}
+
+	const xLo = u.scales.x.min, xHi = u.scales.x.max;
+	const dayPx = bb.width / ((xHi - xLo) / ONE_DAY);
+	if (dayPx > 1) {
+		ctx.fillStyle = theme.weekend;
+		const startDay = Math.floor(xLo / ONE_DAY) * ONE_DAY;
+		for (let t = startDay; t < xHi + ONE_DAY; t += ONE_DAY) {
+			const dow = new Date(t * 1000).getDay();
+			if( dow !== 0 && dow !== 6 ) continue;
+
+			const x0 = u.valToPos(t, "x", true);
+			const x1 = u.valToPos(t + ONE_DAY, "x", true);
+			ctx.fillRect(x0, bb.top, x1 - x0, bb.height);
+		}
+	}
+
+	if (today >= xLo && today <= xHi) {
+		const tx = u.valToPos(today, "x", true);
+		ctx.fillStyle = theme.todayBand;
+		ctx.fillRect(tx, bb.top, Math.max(1, dayPx) , bb.height);
+	}
+	ctx.restore();
+}
+
+function paintBars(u) {
+	const ctx = u.ctx;
+	const px = u.pxRatio;
+	const bb = u.bbox;
+	ctx.save();
+	ctx.beginPath(); ctx.rect(bb.left, bb.top, bb.width, bb.height); ctx.clip();
+
+	hitItems.length = 0;
+	// Pointer events use coordinates relative to u.over (which covers the plot
+	// area). Drawing uses canvas-pixel coordinates relative to the canvas
+	// origin. Subtract bb.left/top so hit-test rects are in over-relative CSS
+	// pixels - matching what e.clientX - over.left produces.
+	const ox = bb.left, oy = bb.top;
+	const startRow = Math.max(0, Math.floor(scrollRow));
+	const endRow   = Math.min(flatRows.length - 1, Math.ceil(scrollRow + visibleRowsF));
+	const rowH = bb.height / visibleRowsF;
+	const xLo = u.scales.x.min, xHi = u.scales.x.max;
+
+	for (let r = startRow; r <= endRow; r++) {
+		const t = flatRows[r];
+		if (t.end < xLo || t.start > xHi) continue;
+
+		const color = theme.palette[t.colorIdx % theme.palette.length];
+		const x0c = u.valToPos(t.start, "x", true);
+		const x1c = u.valToPos(t.end,   "x", true);
+		const yC  = bb.top + (r - scrollRow + 0.5) * rowH;
+
+		const isHover = hoveredTaskId === t.id;
+		const isSel   = selectedTaskId === t.id;
+
+		if (t.isSummary) {
+			const h = Math.min(rowH * 0.45, 10 * px);
+			const top = yC - h / 2;
+			const w = x1c - x0c;
+			ctx.fillStyle = color.strong;
+			ctx.beginPath();
+			ctx.moveTo(x0c, top);
+			ctx.lineTo(x1c, top);
+			ctx.lineTo(x1c, top + h * 0.7);
+			ctx.lineTo(x1c - h * 0.4, top + h * 0.4);
+			ctx.lineTo(x0c + h * 0.4, top + h * 0.4);
+			ctx.lineTo(x0c, top + h * 0.7);
+			ctx.closePath(); ctx.fill();
+			if (t.progress > 0 && w > 2) {
+				ctx.fillStyle = "rgba(0,0,0,0.35)";
+				ctx.fillRect(x0c, top + h * 0.15, w * t.progress, h * 0.15);
+			}
+			hitItems.push({ task: t, row: r, x0: (x0c - ox) / px, x1: (x1c - ox) / px, top: (top - oy) / px, h: h / px });
+		} else if (t.isMilestone || t.start === t.end) {
+			const s = Math.min(rowH * 0.55, 14 * px);
+			ctx.fillStyle = color.strong;
+			ctx.strokeStyle = theme.milestoneEdge;
+			ctx.lineWidth = 1 * px;
+			ctx.beginPath();
+			ctx.moveTo(x0c, yC - s / 2);
+			ctx.lineTo(x0c + s / 2, yC);
+			ctx.lineTo(x0c, yC + s / 2);
+			ctx.lineTo(x0c - s / 2, yC);
+			ctx.closePath(); ctx.fill();
+			hitItems.push({ task: t, row: r, x0: (x0c - s/2 - ox) / px, x1: (x0c + s/2 - ox) / px, top: (yC - s/2 - oy) / px, h: s / px });
+		} else {
+			const h = Math.min(rowH * 0.62, 16 * px);
+			const top = yC - h / 2;
+			const w = x1c - x0c;
+			const r2 = Math.min(3 * px, h / 2);
+
+			if (isHover || isSel) {
+				ctx.shadowColor = "rgba(0,0,0,0.25)";
+				ctx.shadowBlur = 4 * px;
+				ctx.shadowOffsetY = 1 * px;
+			}
+			ctx.fillStyle = color.bar;
+			roundRect(ctx, x0c, top, w, h, r2);
+			ctx.fill();
+			ctx.shadowColor = "transparent"; ctx.shadowBlur = 0;
+			if (t.progress > 0 && w > 2) {
+				ctx.fillStyle = color.strong;
+				roundRect(ctx, x0c, top, w * t.progress, h, r2);
+				ctx.fill();
+			}
+			ctx.strokeStyle = isSel ? theme.barOutlineS : (isHover ? theme.barOutlineH : theme.barOutline);
+			ctx.lineWidth = (isSel ? 1.5 : 1) * px;
+			roundRect(ctx, x0c, top, w, h, r2);
+			ctx.stroke();
+
+			if (w > 80 * px) {
+				ctx.font = `${11 * px}px -apple-system, Segoe UI`;
+				ctx.textBaseline = "middle";
+				const pad = 6 * px;
+				ctx.save();
+				ctx.beginPath(); ctx.rect(x0c + pad, top, w - pad * 2, h); ctx.clip();
+				// Stroke a halo first so the label stays readable over any bar
+				// fill (yellow + white text would otherwise be unreadable) and
+				// across the progress-overlay color split.
+				ctx.lineJoin = "round";
+				ctx.lineWidth = 3 * px;
+				ctx.strokeStyle = "rgba(0,0,0,0.55)";
+				ctx.strokeText(t.name, x0c + pad, yC);
+				ctx.fillStyle = "#fff";
+				ctx.fillText(t.name, x0c + pad, yC);
+				ctx.restore();
+			}
+			hitItems.push({ task: t, row: r, x0: (x0c - ox) / px, x1: (x1c - ox) / px, top: (top - oy) / px, h: h / px });
+		}
+	}
+	ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+	if (w < 1) w = 1;
+	r = Math.min(r, w / 2, h / 2);
+	ctx.beginPath();
+	ctx.moveTo(x + r, y);
+	ctx.arcTo(x + w, y, x + w, y + h, r);
+	ctx.arcTo(x + w, y + h, x, y + h, r);
+	ctx.arcTo(x, y + h, x, y, r);
+	ctx.arcTo(x, y, x + w, y, r);
+	ctx.closePath();
+}
+
+function paintArrows(u) {
+	const ctx = u.ctx;
+	const px = u.pxRatio;
+	const bb = u.bbox;
+	ctx.save();
+	ctx.beginPath(); ctx.rect(bb.left, bb.top, bb.width, bb.height); ctx.clip();
+	ctx.strokeStyle = theme.arrow;
+	ctx.fillStyle   = theme.arrow;
+	ctx.lineWidth = 1 * px;
+
+	const startRow = Math.max(0, Math.floor(scrollRow));
+	const endRow   = Math.min(flatRows.length - 1, Math.ceil(scrollRow + visibleRowsF));
+	const rowH = bb.height / visibleRowsF;
+	const xLo = u.scales.x.min, xHi = u.scales.x.max;
+
+	for (let r = startRow; r <= endRow; r++) {
+		const t = flatRows[r];
+		if (!t.deps || !t.deps.length) continue;
+		for (const depId of t.deps) {
+			const dep = tasksById.get(depId);
+			if (!dep) continue;
+			const depRow = rowOf.get(dep.id);
+			if (depRow == null) continue;
+
+			// from finish of dep -> start of t (FS dependency)
+			if (dep.end < xLo - ONE_WEEK || t.start > xHi + ONE_WEEK) continue;
+
+			const fromX = u.valToPos(dep.end,   "x", true);
+			const fromY = bb.top + (depRow - scrollRow + 0.5) * rowH;
+			const toX   = u.valToPos(t.start,   "x", true);
+			const toY   = bb.top + (r - scrollRow + 0.5) * rowH;
+
+			const elbow = Math.max(8 * px, Math.min(20 * px, (toX - fromX) / 2));
+
+			ctx.beginPath();
+			ctx.moveTo(fromX, fromY);
+			if (toX > fromX + 4 * px) {
+				const midX = fromX + elbow;
+				ctx.lineTo(midX, fromY);
+				ctx.lineTo(midX, toY);
+				ctx.lineTo(toX - 6 * px, toY);
+			} else {
+				// task starts before predecessor ends - route around
+				ctx.lineTo(fromX + 8 * px, fromY);
+				ctx.lineTo(fromX + 8 * px, fromY + (toY > fromY ? rowH * 0.45 : -rowH * 0.45));
+				ctx.lineTo(toX - 8 * px, fromY + (toY > fromY ? rowH * 0.45 : -rowH * 0.45));
+				ctx.lineTo(toX - 8 * px, toY);
+				ctx.lineTo(toX - 6 * px, toY);
+			}
+			ctx.stroke();
+
+			// arrow head
+			ctx.beginPath();
+			ctx.moveTo(toX, toY);
+			ctx.lineTo(toX - 6 * px, toY - 3 * px);
+			ctx.lineTo(toX - 6 * px, toY + 3 * px);
+			ctx.closePath();
+			ctx.fill();
+		}
+	}
+	ctx.restore();
+}
+
+function paintTodayLine(u) {
+	const ctx = u.ctx;
+	const px = u.pxRatio;
+	const bb = u.bbox;
+	const xLo = u.scales.x.min, xHi = u.scales.x.max;
+	if (today < xLo || today > xHi) return;
+	const x = u.valToPos(today, "x", true);
+	ctx.save();
+	ctx.strokeStyle = theme.todayLine;
+	ctx.lineWidth = 1.5 * px;
+	ctx.setLineDash([4 * px, 3 * px]);
+	ctx.beginPath();
+	ctx.moveTo(x, bb.top);
+	ctx.lineTo(x, bb.top + bb.height);
+	ctx.stroke();
+	ctx.restore();
+}
+
+// =====================================================================
+// Sidebar event wiring (renderSidebar / syncSidebarScroll defined above).
+// =====================================================================
+sbBody.addEventListener("scroll", () => {
+	if (suppressSbScroll) return;
+	scrollRow = sbBody.scrollTop / ROW_PX;
+	plot.batch(() => plot.setScale("y", { min: scrollRow, max: scrollRow + visibleRowsF }));
+	renderSidebar();
+});
+sbBody.addEventListener("click", e => {
+	const tw = e.target.closest("[data-toggle]");
+	if (tw) {
+		const id = +tw.dataset.toggle;
+		if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
+		rebuildRows();
+		clampScroll();
+		renderSidebar();
+		plot.batch(() => plot.setScale("y", { min: scrollRow, max: scrollRow + visibleRowsF }));
+		return;
+	}
+	const row = e.target.closest("[data-id]");
+	if( !row ) return;
+
+	selectedTaskId = +row.dataset.id;
+	renderSidebar();
+	plot.redraw(false);
+});
+
+// =====================================================================
+// Pointer interactions on the chart canvas:
+//   • capture-phase listener intercepts uPlot's pan-handler when the
+//     pointer lands on a task (drag-to-move / drag-edge-to-resize).
+//   • mousewheel over the chart body scrolls rows (vertical scroll);
+//     uPlot's wheel-zoom on X still applies.
+// =====================================================================
+const tt = document.getElementById("tt");
+let drag = null;
+
+function wireInteractions(u) {
+	const over = u.over;
+
+	over.addEventListener("pointermove", e => {
+		const r = over.getBoundingClientRect();
+		const cx = e.clientX - r.left;
+		const cy = e.clientY - r.top;
+		const it = hitTest(cx, cy);
+		const newId = it ? it.task.id : null;
+		if (newId !== hoveredTaskId) {
+			hoveredTaskId = newId;
+			plot.redraw(false);
+		}
+		if (it) {
+			over.style.cursor = drag ? over.style.cursor :
+				(edgeKind(it, cx) === "M" ? "grab" : "ew-resize");
+			showTooltip(it, e.clientX, e.clientY);
+		} else {
+			over.style.cursor = "";
+			tt.classList.remove("show");
+		}
+	});
+
+	over.addEventListener("pointerleave", () => {
+		hoveredTaskId = null;
+		tt.classList.remove("show");
+		plot.redraw(false);
+	});
+
+	// capture-phase intercept so uPlot's pan handler doesn't fire when we hit a task
+	over.addEventListener("pointerdown", e => {
+		if (e.button !== 0) return;
+		const r = over.getBoundingClientRect();
+		const cx = e.clientX - r.left;
+		const cy = e.clientY - r.top;
+		const it = hitTest(cx, cy);
+		if (!it) return;          // let uPlot pan
+		e.stopImmediatePropagation();
+		e.preventDefault();
+		try { over.setPointerCapture(e.pointerId); } catch {}
+		const kind = edgeKind(it, cx);
+		const t = it.task;
+		const xVal0 = u.posToVal(cx, "x");
+		drag = {
+			task: t, kind,
+			origStart: t.start, origEnd: t.end,
+			origMouseX: xVal0,
+		};
+		selectedTaskId = t.id;
+		over.style.cursor = kind === "M" ? "grabbing" : "ew-resize";
+		renderSidebar();
+		plot.redraw(false);
+	}, true);
+
+	over.addEventListener("pointermove", e => {
+		if (!drag) return;
+		const r = over.getBoundingClientRect();
+		const cx = e.clientX - r.left;
+		const xVal = u.posToVal(cx, "x");
+		const deltaSec = xVal - drag.origMouseX;
+		const snap = ONE_DAY;
+		const ds = Math.round(deltaSec / snap) * snap;
+		if (drag.kind === "M") {
+			drag.task.start = drag.origStart + ds;
+			drag.task.end   = drag.origEnd + ds;
+		} else if (drag.kind === "L") drag.task.start = Math.min(drag.origEnd - ONE_DAY, drag.origStart + ds);
+		else if (drag.kind === "R") drag.task.end = Math.max(drag.origStart + ONE_DAY, drag.origEnd + ds);
+		rollupSummaries();
+		renderSidebar();
+		plot.redraw(false);
+	});
+
+	const endDrag = e => {
+		if (!drag) return;
+		drag = null;
+		over.style.cursor = "";
+		try { over.releasePointerCapture(e.pointerId); } catch {}
+	};
+	over.addEventListener("pointerup",     endDrag);
+	over.addEventListener("pointercancel", endDrag);
+
+}
+
+function showTooltip(it, clientX, clientY) {
+	const t = it.task;
+	const days = Math.max(1, Math.round((t.end - t.start) / ONE_DAY)) || 0;
+	const lines = [
+		`<b>${escapeHtml(t.name)}</b>`,
+		`Start: ${fmtDate(t.start)}`,
+		`Finish: ${fmtDate(t.end)}`,
+		t.isMilestone ? `Milestone` : `Duration: ${days}d`,
+		t.isSummary ? `Summary task` : `Progress: ${Math.round((t.progress || 0) * 100)}%`,
+	];
+	if (t.deps && t.deps.length) {
+		const names = t.deps.map(id => tasksById.get(id)?.name).filter(Boolean).slice(0, 3);
+		if (names.length) lines.push(`Depends on: ${escapeHtml(names.join(", "))}${t.deps.length > 3 ? "…" : ""}`);
+	}
+	tt.innerHTML = lines.join("<br>");
+	const wrapRect = document.getElementById("chart-wrap").getBoundingClientRect();
+	const x = clientX - wrapRect.left + 14;
+	const y = clientY - wrapRect.top + 14;
+	tt.style.left = x + "px";
+	tt.style.top  = y + "px";
+	tt.classList.add("show");
+}
+
+// =====================================================================
+// Toolbar wiring.
+// =====================================================================
+document.getElementById("b-collapse").onclick = () => {
+	tasks.forEach(t => { if (t.isSummary) collapsed.add(t.id); });
+	rebuildRows(); clampScroll(); renderSidebar();
+	plot.batch(() => plot.setScale("y", { min: scrollRow, max: scrollRow + visibleRowsF }));
+};
+document.getElementById("b-expand").onclick = () => {
+	collapsed.clear();
+	rebuildRows(); clampScroll(); renderSidebar();
+	plot.batch(() => plot.setScale("y", { min: scrollRow, max: scrollRow + visibleRowsF }));
+};
+document.getElementById("b-fit").onclick = () => {
+	fitToData();
+	plot.batch(() => plot.setScale("x", { min: xMin, max: xMax }));
+};
+document.getElementById("b-today").onclick = () => {
+	const span = xMax - xMin;
+	xMin = today - span * 0.3;
+	xMax = today + span * 0.7;
+	plot.batch(() => plot.setScale("x", { min: xMin, max: xMax }));
+};
+document.getElementById("b-theme").onclick = () => {
+	const next = document.body.classList.contains("theme-dark") ? "light" : "dark";
+	applyTheme(next);
+};
+document.getElementById("zoom").onchange = e => {
+	const center = (xMin + xMax) / 2;
+	const span = ({
+		d: 14 * ONE_DAY,
+		w: 90 * ONE_DAY,
+		m: 365 * ONE_DAY,
+		q: 3 * 365 * ONE_DAY,
+	})[e.target.value];
+	xMin = center - span / 2;
+	xMax = center + span / 2;
+	plot.batch(() => plot.setScale("x", { min: xMin, max: xMax }));
+};
+
+// initial sidebar render; honor a saved theme preference if present
+clampScroll();
+{
+	let saved = "dark";
+	try { saved = localStorage.getItem("gantt-theme") || "dark"; } catch {}
+	if (saved === "dark") applyTheme("dark");
+	else applyTheme("light");
+}
+</script>
+</body>
+</html>
